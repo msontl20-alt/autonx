@@ -510,9 +510,6 @@ export default function SubjectCommentApp() {
     const missing: string[] = [];
     
     if (colMapping.name && !hSet.has(colMapping.name)) missing.push(`Họ tên (${colMapping.name})`);
-    if (colMapping.studentId && !hSet.has(colMapping.studentId)) missing.push(`Mã số (${colMapping.studentId})`);
-    if (colMapping.gender && !hSet.has(colMapping.gender)) missing.push(`Giới tính (${colMapping.gender})`);
-    if (colMapping.teacher && !hSet.has(colMapping.teacher)) missing.push(`Giáo viên (${colMapping.teacher})`);
 
     const activePeriods = Array.from(selectedPeriods);
     activePeriods.forEach(p => {
@@ -1078,45 +1075,6 @@ export default function SubjectCommentApp() {
                 </div>
 
                 <div className="p-4 space-y-6">
-                  {/* General Info Mapping */}
-                  <div>
-                    <div className="flex items-center gap-2 mb-3">
-                      <div className="h-4 w-1 bg-blue-500 rounded-full" />
-                      <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Thông tin chung</span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-                      {[
-                        { label: 'Họ và Tên', key: 'name', icon: <User size={14} />, color: 'blue' },
-                        { label: 'Mã học sinh', key: 'studentId', icon: <Hash size={14} />, color: 'slate' },
-                        { label: 'Giới tính', key: 'gender', icon: <Users size={14} />, color: 'slate' },
-                        { label: 'Giáo viên', key: 'teacher', icon: <GraduationCap size={14} />, color: 'slate' }
-                      ].map(field => (
-                        <div key={field.key} className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm hover:border-blue-200 transition-colors">
-                          <div className="flex items-center gap-2 mb-2 text-slate-400">
-                            {field.icon}
-                            <span className="text-[10px] font-bold uppercase">{field.label}</span>
-                          </div>
-                          <select 
-                            value={(colMapping as any)[field.key]} 
-                            onChange={e => setColMapping(prev => ({...prev, [field.key]: e.target.value}))}
-                            className={cn(
-                              "w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all",
-                              !(colMapping as any)[field.key] && "text-slate-400 font-normal italic"
-                            )}
-                          >
-                            <option value="">-- Chọn cột --</option>
-                            {headers.map(h => <option key={h} value={h}>{h}</option>)}
-                          </select>
-                          {(colMapping as any)[field.key] && studentsData.length > 0 && (
-                            <div className="mt-2 pt-2 border-t border-slate-50 text-[10px] text-slate-400 truncate italic">
-                              Dữ liệu mẫu: {String(studentsData[0][(colMapping as any)[field.key]] || "Trống")}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
                   {/* Period Mappings */}
                   {selectedPeriods.size > 0 && (
                     <div className="space-y-4">
