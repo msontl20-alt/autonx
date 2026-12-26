@@ -103,6 +103,51 @@ export default function SubjectCommentApp() {
     return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
   };
 
+  const detectPeriodFromText = (str: string): "GK1" | "CK1" | "GK2" | "CK2" | null => {
+    const clean = removeAccents(str.toLowerCase()).replace(/[-_/.,:()]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) return null;
+    if (/(^| )(gk1|gky1|gki1|giua ky 1|giua ki 1|giua ky i|giua ki i|giua hk1|giua hk 1|giua hki|giua hk i)( |$)/.test(clean)) return "GK1";
+    if (/(^| )(ck1|cky1|cki1|cuoi ky 1|cuoi ki 1|cuoi ky i|cuoi ki i|cuoi hk1|cuoi hk 1|cuoi hki|cuoi hk i)( |$)/.test(clean)) return "CK1";
+    if (/(^| )(gk2|gky2|gki2|giua ky 2|giua ki 2|giua ky ii|giua ki ii|giua hk2|giua hk 2|giua hkii|giua hk ii)( |$)/.test(clean)) return "GK2";
+    if (/(^| )(ck2|cky2|cki2|cuoi ky 2|cuoi ki 2|cuoi ky ii|cuoi ki ii|cuoi hk2|cuoi hk 2|cuoi hkii|cuoi hk ii|cuoi nam|cn)( |$)/.test(clean)) return "CK2";
+    if (/(^| )(hk1|hk 1|hoc ky 1|hoc ki 1|hoc ky i|hoc ki i|hki)( |$)/.test(clean)) return "CK1";
+    if (/(^| )(hk2|hk 2|hoc ky 2|hoc ki 2|hoc ky ii|hoc ki ii|hkii)( |$)/.test(clean)) return "CK2";
+    return null;
+  };
+
+  const buildUniqueHeaders = (aoa: any[][], hIdx: number): string[] => {
+    const headerRow = aoa[hIdx] || [];
+    const maxCols = headerRow.length;
+
+    // Propagate period labels from up to 2 rows above (handles merged vnEdu headers)
+    const parentPeriods: Array<"GK1" | "CK1" | "GK2" | "CK2" | null> = new Array(maxCols).fill(null);
+    for (let r = Math.max(0, hIdx - 2); r < hIdx; r++) {
+      const row = aoa[r];
+      if (!row || !Array.isArray(row)) continue;
+      let lastPeriod: "GK1" | "CK1" | "GK2" | "CK2" | null = null;
+      for (let c = 0; c < maxCols; c++) {
+        const cellText = String(row[c] ?? "").trim();
+        if (cellText) {
+          lastPeriod = detectPeriodFromText(cellText);
+        }
+        if (lastPeriod) {
+          parentPeriods[c] = lastPeriod;
+        }
+      }
+    }
+
+    const usedCounts = new Map<string, number>();
+    return headerRow.map((val, i) => {
+      const base = val !== undefined && val !== null && String(val).trim() ? String(val).trim() : `Column_${i}`;
+      const ownPeriod = detectPeriodFromText(base);
+      const parentPeriod = parentPeriods[i];
+      const label = (!ownPeriod && parentPeriod) ? `${parentPeriod} - ${base}` : base;
+      const count = (usedCounts.get(label) || 0) + 1;
+      usedCounts.set(label, count);
+      return count === 1 ? label : `${label} (${count})`;
+    });
+  };
+
   const handleFiles = (file: File) => {
     setOriginalFileName(file.name);
     setIsProcessing(true);
@@ -168,7 +213,7 @@ export default function SubjectCommentApp() {
           }
           setHeaderRowIndex(hIdx);
 
-          const h = aoa[hIdx].map((val, i) => val ? String(val).trim() : `Column_${i}`);
+          const h = buildUniqueHeaders(aoa, hIdx);
           setHeaders(h);
           setProcessProgress(95);
 
@@ -272,12 +317,14 @@ export default function SubjectCommentApp() {
           setSubject(detectedSubject);
           setColMapping(mapping);
 
-          const hStr = h.join(' ').toLowerCase();
           const activePeriods = new Set<"GK1" | "CK1" | "GK2" | "CK2">();
-          if (cleanFileName.includes('gk1') || hStr.includes('gk1')) activePeriods.add("GK1");
-          if (cleanFileName.includes('ck1') || cleanFileName.includes('hoc ky 1') || hStr.includes('ck1')) activePeriods.add("CK1");
-          if (cleanFileName.includes('gk2') || hStr.includes('gk2')) activePeriods.add("GK2");
-          if (cleanFileName.includes('ck2') || cleanFileName.includes('hoc ky 2') || hStr.includes('ck2')) activePeriods.add("CK2");
+          (["GK1", "CK1", "GK2", "CK2"] as const).forEach(p => {
+            if (h.some(col => detectPeriodFromText(col) === p)) activePeriods.add(p);
+          });
+          if (cleanFileName.includes('gk1')) activePeriods.add("GK1");
+          if (cleanFileName.includes('ck1') || cleanFileName.includes('hoc ky 1') || cleanFileName.includes('hoc ki 1')) activePeriods.add("CK1");
+          if (cleanFileName.includes('gk2')) activePeriods.add("GK2");
+          if (cleanFileName.includes('ck2') || cleanFileName.includes('hoc ky 2') || cleanFileName.includes('hoc ki 2')) activePeriods.add("CK2");
           if (activePeriods.size === 0) activePeriods.add("CK1");
           setSelectedPeriods(activePeriods);
 
@@ -333,6 +380,7 @@ export default function SubjectCommentApp() {
 
   // Config Actions
   const detectMappings = (h: string[]) => {
+    const PERIODS = ["GK1", "CK1", "GK2", "CK2"] as const;
     const mapping: any = {
       name: "", 
       studentId: "", 
@@ -346,17 +394,58 @@ export default function SubjectCommentApp() {
       }
     };
 
+    const emptyField = () => ({ col: "", val: -1 });
     const scores: any = {
-      name: { col: "", val: -1 },
-      studentId: { col: "", val: -1 },
-      gender: { col: "", val: -1 },
-      teacher: { col: "", val: -1 },
+      name: emptyField(),
+      studentId: emptyField(),
+      gender: emptyField(),
+      teacher: emptyField(),
+      generic: { score: emptyField(), level: emptyField(), comment: emptyField() },
       periods: {
-        GK1: { score: { col: "", val: -1 }, level: { col: "", val: -1 }, comment: { col: "", val: -1 } },
-        CK1: { score: { col: "", val: -1 }, level: { col: "", val: -1 }, comment: { col: "", val: -1 } },
-        GK2: { score: { col: "", val: -1 }, level: { col: "", val: -1 }, comment: { col: "", val: -1 } },
-        CK2: { score: { col: "", val: -1 }, level: { col: "", val: -1 }, comment: { col: "", val: -1 } },
+        GK1: { score: emptyField(), level: emptyField(), comment: emptyField() },
+        CK1: { score: emptyField(), level: emptyField(), comment: emptyField() },
+        GK2: { score: emptyField(), level: emptyField(), comment: emptyField() },
+        CK2: { score: emptyField(), level: emptyField(), comment: emptyField() },
       }
+    };
+
+    const getScore = (str: string, keywords: string[], baseBonus = 0) => {
+      let max = -1;
+      keywords.forEach(k => {
+        if (str === k) max = Math.max(max, 25 + baseBonus);
+        else if (str.startsWith(k + " ") || str.endsWith(" " + k) || str.includes(" " + k + " ")) max = Math.max(max, 18 + baseBonus);
+        else if (str.includes(k)) max = Math.max(max, 12 + baseBonus);
+      });
+      return max;
+    };
+
+    const getCommentScore = (clean: string) => {
+      const normalized = clean.replace(/[-_/.,:()]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const hasStrongComment = /(nhan xet|nhanxet|loi phe|\bnx\b|y kien)/.test(normalized);
+      if (!hasStrongComment && /(muc dat|muc danh gia|xep loai|\bxl\b|diem)/.test(normalized)) {
+        return -1;
+      }
+      const strong = getScore(normalized, ['noi dung nhan xet', 'nhan xet cua gv', 'nhan xet giao vien', 'nhan xet chung', 'nhan xet', 'nhanxet', 'loi phe', 'nx', 'y kien'], 10);
+      if (strong > -1) return strong;
+      const medium = getScore(normalized, ['noi dung danh gia', 'nhan xet danh gia', 'noi dung nx', 'danh gia'], 0);
+      if (medium > -1) return medium;
+      return normalized.includes('ghi chu') ? 5 : -1;
+    };
+
+    const getLevelScore = (clean: string) => {
+      const normalized = clean.replace(/[-_/.,:()]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (/(nhan xet|nhanxet|loi phe|\bnx\b)/.test(normalized) && !/^muc\b/.test(normalized)) {
+        return -1;
+      }
+      return getScore(normalized, ['muc dat duoc', 'muc dat', 'muc danh gia', 'xep loai', 'muc', 'xl', 'ket qua']);
+    };
+
+    const getScoreColScore = (clean: string) => {
+      const normalized = clean.replace(/[-_/.,:()]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (/(nhan xet|nhanxet|loi phe|\bnx\b|ghi chu|muc|xep loai|\bxl\b)/.test(normalized)) {
+        return -1;
+      }
+      return getScore(normalized, ['diem ktdk', 'diem kiem tra', 'diem so', 'diem', 'ktdk', 'kiem tra']);
     };
 
     let lastDetectedPeriod: "GK1" | "CK1" | "GK2" | "CK2" | null = null;
@@ -365,29 +454,9 @@ export default function SubjectCommentApp() {
       const raw = col.toLowerCase().trim();
       const clean = removeAccents(raw);
       
-      // 1. Detect Period from name
-      const pMatch = clean.match(/(gk1|ck1|gk2|ck2|hk1|hk2|giua ky 1|cuoi ky 1|giua ky 2|cuoi ky 2|gky1|cky1|gky2|cky2)/);
-      let periodInName: "GK1" | "CK1" | "GK2" | "CK2" | null = null;
-      
-      if (pMatch) {
-        const found = pMatch[0];
-        if (found.includes('gk1') || found.includes('giua ky 1') || found.includes('gky1')) periodInName = "GK1";
-        else if (found.includes('ck1') || found.includes('hk1') || found.includes('cuoi ky 1') || found.includes('cky1')) periodInName = "CK1";
-        else if (found.includes('gk2') || found.includes('giua ky 2') || found.includes('gky2')) periodInName = "GK2";
-        else if (found.includes('ck2') || found.includes('hk2') || found.includes('cuoi ky 2') || found.includes('cky2')) periodInName = "CK2";
-      }
-      
+      // 1. Detect Period from column name (including merged-row prefix)
+      const periodInName = detectPeriodFromText(col);
       if (periodInName) lastDetectedPeriod = periodInName;
-
-      const getScore = (str: string, keywords: string[]) => {
-        let max = -1;
-        keywords.forEach(k => {
-          if (str === k) max = Math.max(max, 20);
-          else if (str.startsWith(k + " ") || str.endsWith(" " + k)) max = Math.max(max, 15);
-          else if (str.includes(k)) max = Math.max(max, 10);
-        });
-        return max;
-      };
 
       // 2. Global Fields
       const nScore = getScore(clean, ['ho va ten', 'ho ten', 'ten hoc sinh', 'hoten', 'ho & ten', 'ten']);
@@ -402,26 +471,41 @@ export default function SubjectCommentApp() {
       const tScore = getScore(clean, ['giao vien', 'gvcn', 'gv', 'nguoi cham', 'thay/co', 'gv giang day']);
       if (tScore > scores.teacher.val) scores.teacher = { col, val: tScore };
       
-      // 3. Period Specific Fields
-      const targetPeriod = periodInName || lastDetectedPeriod || "CK1";
-      
-      const cScore = getScore(clean, ['nhan xet', 'nx', 'danh gia', 'loi phe', 'nhanxet', 'noi dung', 'y kien', 'ghi chu']);
-      const lScore = getScore(clean, ['muc', 'xl', 'xep loai', 'muc dat', 'danh gia ky', 'ket qua']);
-      const sScore = getScore(clean, ['diem', 'ktdk', 'kt ', 'kiem tra', 'ck', 'gk', 'diem so']);
+      // 3. Period Specific Fields (and track generic untagged columns as fallback)
+      const cScore = getCommentScore(clean);
+      const lScore = getLevelScore(clean);
+      const sScore = getScoreColScore(clean);
 
-      if (cScore > scores.periods[targetPeriod].comment.val) scores.periods[targetPeriod].comment = { col, val: cScore };
-      if (lScore > scores.periods[targetPeriod].level.val) scores.periods[targetPeriod].level = { col, val: lScore };
-      if (sScore > scores.periods[targetPeriod].score.val) scores.periods[targetPeriod].score = { col, val: sScore };
+      const targetPeriod = periodInName || lastDetectedPeriod;
+      if (targetPeriod) {
+        if (cScore > scores.periods[targetPeriod].comment.val) scores.periods[targetPeriod].comment = { col, val: cScore };
+        if (lScore > scores.periods[targetPeriod].level.val) scores.periods[targetPeriod].level = { col, val: lScore };
+        if (sScore > scores.periods[targetPeriod].score.val) scores.periods[targetPeriod].score = { col, val: sScore };
+      } else {
+        if (cScore > scores.generic.comment.val) scores.generic.comment = { col, val: cScore };
+        if (lScore > scores.generic.level.val) scores.generic.level = { col, val: lScore };
+        if (sScore > scores.generic.score.val) scores.generic.score = { col, val: sScore };
+      }
     });
 
     mapping.name = scores.name.col;
     mapping.studentId = scores.studentId.col;
     mapping.gender = scores.gender.col;
     mapping.teacher = scores.teacher.col;
-    (["GK1", "CK1", "GK2", "CK2"] as const).forEach(p => {
-      mapping.periods[p].score = scores.periods[p].score.col;
-      mapping.periods[p].level = scores.periods[p].level.col;
-      mapping.periods[p].comment = scores.periods[p].comment.col;
+
+    // Collect sole period-specific fallback only if there is literally 1 comment column total
+    const matchedCommentCols = Array.from(new Set(
+      [
+        scores.generic.comment.col,
+        ...PERIODS.map(p => scores.periods[p].comment.col)
+      ].filter(Boolean)
+    ));
+    const singleFallbackComment = matchedCommentCols.length === 1 ? matchedCommentCols[0] : "";
+
+    PERIODS.forEach(p => {
+      mapping.periods[p].score = scores.periods[p].score.col || scores.generic.score.col;
+      mapping.periods[p].level = scores.periods[p].level.col || scores.generic.level.col;
+      mapping.periods[p].comment = scores.periods[p].comment.col || scores.generic.comment.col || singleFallbackComment;
     });
 
     return mapping;
@@ -495,25 +579,50 @@ export default function SubjectCommentApp() {
   };
 
   const processComments = () => {
-    if (!colMapping.name) {
-      showToast("Chưa cấu hình cột Họ tên!", "error");
-      return;
-    }
-
     if (selectedPeriods.size === 0) {
       showToast("Vui lòng chọn ít nhất một kỳ đánh giá!", "error");
       return;
     }
 
-    // Validation: Check if mapped columns exist in current headers
+    // Validation: Check if mapped columns exist in current headers; auto-select missing comment columns
     const hSet = new Set(headers);
-    const missing: string[] = [];
-    
-    if (colMapping.name && !hSet.has(colMapping.name)) missing.push(`Họ tên (${colMapping.name})`);
-
-    const activePeriods = Array.from(selectedPeriods);
+    const autoDetected = headers.length > 0 ? detectMappings(headers) : null;
+    const effectiveMapping = {
+      ...colMapping,
+      name: (colMapping.name && hSet.has(colMapping.name)) ? colMapping.name : (autoDetected?.name || colMapping.name),
+      periods: {
+        GK1: { ...colMapping.periods.GK1 },
+        CK1: { ...colMapping.periods.CK1 },
+        GK2: { ...colMapping.periods.GK2 },
+        CK2: { ...colMapping.periods.CK2 },
+      }
+    };
+    const autoSelectedNotes: string[] = [];
+    const activePeriods = Array.from(selectedPeriods) as Array<"GK1" | "CK1" | "GK2" | "CK2">;
     activePeriods.forEach(p => {
-      const pMap = colMapping.periods[p];
+      const pMap = effectiveMapping.periods[p];
+      const detectedPeriod = autoDetected?.periods[p];
+      if ((!pMap.comment || !hSet.has(pMap.comment)) && detectedPeriod?.comment && hSet.has(detectedPeriod.comment)) {
+        pMap.comment = detectedPeriod.comment;
+        autoSelectedNotes.push(`${p} → ${detectedPeriod.comment}`);
+      }
+      if ((!pMap.score || !hSet.has(pMap.score)) && detectedPeriod?.score && hSet.has(detectedPeriod.score)) {
+        pMap.score = detectedPeriod.score;
+      }
+      if ((!pMap.level || !hSet.has(pMap.level)) && detectedPeriod?.level && hSet.has(detectedPeriod.level)) {
+        pMap.level = detectedPeriod.level;
+      }
+    });
+    if (autoSelectedNotes.length > 0 || effectiveMapping.name !== colMapping.name) {
+      setColMapping(effectiveMapping);
+    }
+
+    const missing: string[] = [];
+    if (!effectiveMapping.name) missing.push("Họ tên");
+    else if (!hSet.has(effectiveMapping.name)) missing.push(`Họ tên (${effectiveMapping.name})`);
+
+    activePeriods.forEach(p => {
+      const pMap = effectiveMapping.periods[p];
       if (!pMap.comment) {
         missing.push(`Cột nhận xét cho ${p} chưa được chọn`);
         return;
@@ -535,13 +644,13 @@ export default function SubjectCommentApp() {
     const randomOffset = Math.floor(Math.random() * 100);
 
     const newStudents = studentsData.map((s, idx) => {
-      const name = String(s[colMapping.name] || "").trim();
+      const name = String(s[effectiveMapping.name] || "").trim();
       if (!name || name.toLowerCase().includes('tổng')) return s;
 
       let updatedStudent = { ...s };
 
       selectedPeriods.forEach(period => {
-        const pMap = colMapping.periods[period];
+        const pMap = effectiveMapping.periods[period];
         if (!pMap.comment) return;
 
         let scoreStr = pMap.score ? String(s[pMap.score]).replace(',', '.') : "";
@@ -593,7 +702,11 @@ export default function SubjectCommentApp() {
 
     setStudentsData(newStudents);
     setIsProcessed(true);
-    showToast(`Đã tạo nhận xét cho ${newStudents.length} học sinh!`);
+    showToast(
+      autoSelectedNotes.length > 0
+        ? `Đã tự chọn cột (${autoSelectedNotes.join(', ')}) và tạo nhận xét cho ${newStudents.length} học sinh!`
+        : `Đã tạo nhận xét cho ${newStudents.length} học sinh!`
+    );
   };
 
   const exportExcel = () => {
@@ -1001,8 +1114,29 @@ export default function SubjectCommentApp() {
                           checked={selectedPeriods.has(period)}
                           onChange={(e) => {
                             const newSet = new Set(selectedPeriods);
-                            if (e.target.checked) newSet.add(period);
-                            else newSet.delete(period);
+                            if (e.target.checked) {
+                              newSet.add(period);
+                              if (headers.length > 0) {
+                                const hSet = new Set(headers);
+                                const cur = colMapping.periods[period];
+                                if (!cur.comment || !hSet.has(cur.comment) || !cur.score || !cur.level) {
+                                  const auto = detectMappings(headers).periods[period];
+                                  setColMapping(prev => ({
+                                    ...prev,
+                                    periods: {
+                                      ...prev.periods,
+                                      [period]: {
+                                        score: (prev.periods[period].score && hSet.has(prev.periods[period].score)) ? prev.periods[period].score : auto.score,
+                                        level: (prev.periods[period].level && hSet.has(prev.periods[period].level)) ? prev.periods[period].level : auto.level,
+                                        comment: (prev.periods[period].comment && hSet.has(prev.periods[period].comment)) ? prev.periods[period].comment : auto.comment,
+                                      }
+                                    }
+                                  }));
+                                }
+                              }
+                            } else {
+                              newSet.delete(period);
+                            }
                             setSelectedPeriods(newSet);
                           }}
                         />
@@ -1078,9 +1212,14 @@ export default function SubjectCommentApp() {
                   {/* Period Mappings */}
                   {selectedPeriods.size > 0 && (
                     <div className="space-y-4">
-                      <div className="flex items-center gap-2 mb-3">
-                        <div className="h-4 w-1 bg-orange-500 rounded-full" />
-                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Cấu hình theo kỳ học</span>
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <div className="flex items-center gap-2">
+                          <div className="h-4 w-1 bg-orange-500 rounded-full" />
+                          <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Cấu hình theo kỳ học</span>
+                        </div>
+                        <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-semibold">
+                          Tự động chọn cột nhận xét
+                        </span>
                       </div>
                       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                         {(["GK1", "CK1", "GK2", "CK2"] as const).filter(p => selectedPeriods.has(p)).map(period => (
