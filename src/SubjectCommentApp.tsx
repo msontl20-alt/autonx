@@ -295,15 +295,15 @@ export default function SubjectCommentApp() {
               const hSet = new Set(h);
               if (saved.colMapping) {
                 const sm = saved.colMapping;
-                if (sm.name && hSet.has(sm.name)) mapping.name = sm.name;
-                if (sm.studentId && hSet.has(sm.studentId)) mapping.studentId = sm.studentId;
-                if (sm.gender && hSet.has(sm.gender)) mapping.gender = sm.gender;
-                if (sm.teacher && hSet.has(sm.teacher)) mapping.teacher = sm.teacher;
+                if (!mapping.name && sm.name && hSet.has(sm.name)) mapping.name = sm.name;
+                if (!mapping.studentId && sm.studentId && hSet.has(sm.studentId)) mapping.studentId = sm.studentId;
+                if (!mapping.gender && sm.gender && hSet.has(sm.gender)) mapping.gender = sm.gender;
+                if (!mapping.teacher && sm.teacher && hSet.has(sm.teacher)) mapping.teacher = sm.teacher;
                 
                 (["GK1", "CK1", "GK2", "CK2"] as const).forEach(p => {
-                  if (sm.periods[p].score && hSet.has(sm.periods[p].score)) mapping.periods[p].score = sm.periods[p].score;
-                  if (sm.periods[p].level && hSet.has(sm.periods[p].level)) mapping.periods[p].level = sm.periods[p].level;
-                  if (sm.periods[p].comment && hSet.has(sm.periods[p].comment)) mapping.periods[p].comment = sm.periods[p].comment;
+                  if (!mapping.periods[p].score && sm.periods[p]?.score && hSet.has(sm.periods[p].score)) mapping.periods[p].score = sm.periods[p].score;
+                  if (!mapping.periods[p].level && sm.periods[p]?.level && hSet.has(sm.periods[p].level)) mapping.periods[p].level = sm.periods[p].level;
+                  if (!mapping.periods[p].comment && sm.periods[p]?.comment && hSet.has(sm.periods[p].comment)) mapping.periods[p].comment = sm.periods[p].comment;
                 });
               }
               if (detectedSubject === "Toán" && saved.subject) detectedSubject = saved.subject;
@@ -341,7 +341,14 @@ export default function SubjectCommentApp() {
           }
           setStudentsData(students);
           setProcessProgress(100);
-          showToast("Tải file thành công!");
+          const autoNotes = (Array.from(activePeriods) as Array<"GK1" | "CK1" | "GK2" | "CK2">)
+            .filter(p => mapping.periods[p].comment)
+            .map(p => `${p}: ${mapping.periods[p].comment}`);
+          showToast(
+            autoNotes.length > 0
+              ? `Tải file thành công! Đã tự chọn cột nhận xét (${autoNotes.join(', ')})`
+              : "Tải file thành công!"
+          );
         } catch (err) {
           console.error(err);
           showToast("Lỗi đọc file Excel!", "error");
@@ -1049,7 +1056,7 @@ export default function SubjectCommentApp() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Subject & Grade */}
               <div className="bg-gray-50/50 p-4 rounded-xl border border-gray-100 border-dashed flex flex-col gap-3">
                 <div>
@@ -1169,14 +1176,14 @@ export default function SubjectCommentApp() {
               </div>
 
               {/* Column Mapping Section */}
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden flex flex-col transition-all">
+              <div className="md:col-span-2 bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden flex flex-col transition-all">
                 {/* Header with Tools */}
-                <div className="bg-white px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row justify-between items-center gap-3">
-                  <div className="flex items-center gap-2">
-                    <LayoutGrid size={18} className="text-blue-600" />
+                <div className="bg-white px-4 py-3 border-b border-slate-200 flex flex-wrap justify-between items-center gap-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <LayoutGrid size={18} className="text-blue-600 flex-shrink-0" />
                     <h3 className="text-sm font-bold text-slate-700 uppercase tracking-tight">Cấu hình ánh xạ cột Excel</h3>
                   </div>
-                  <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button 
                       onClick={autoMap}
                       className="flex items-center gap-2 px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 text-[11px] font-bold rounded-lg border border-blue-200 transition-all active:scale-95 whitespace-nowrap"
@@ -1221,23 +1228,26 @@ export default function SubjectCommentApp() {
                           Tự động chọn cột nhận xét
                         </span>
                       </div>
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className={cn(
+                        "grid gap-4",
+                        selectedPeriods.size <= 1 ? "grid-cols-1" : "grid-cols-1 xl:grid-cols-2"
+                      )}>
                         {(["GK1", "CK1", "GK2", "CK2"] as const).filter(p => selectedPeriods.has(p)).map(period => (
-                          <div key={period} className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-                            <div className="bg-orange-50/50 px-4 py-2 border-b border-slate-100 flex items-center justify-between">
+                          <div key={period} className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm min-w-0">
+                            <div className="bg-orange-50/50 px-4 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
                               <span className="text-xs font-black text-orange-600">{period}</span>
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
                                 {studentsData.length > 0 && (
-                                  <span className="text-[9px] text-slate-400 font-medium italic">Xem mẫu dòng 1</span>
+                                  <span className="text-[10px] text-slate-500 font-medium italic whitespace-nowrap">Xem mẫu dòng 1</span>
                                 )}
-                                {colMapping.periods[period].comment && <CheckCircle size={12} className="text-green-500" />}
+                                {colMapping.periods[period].comment && <CheckCircle size={14} className="text-green-500 flex-shrink-0" />}
                               </div>
                             </div>
                             <div className="p-4 flex flex-col gap-3">
-                              <div className="grid grid-cols-3 gap-3">
-                                <div className="col-span-1">
-                                  <label className="flex items-center gap-1.5 text-[9px] font-bold text-slate-400 uppercase mb-1.5">
-                                    <Type size={10} />
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div className="min-w-0 flex flex-col gap-1.5">
+                                  <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500 uppercase">
+                                    <Type size={11} />
                                     Điểm số
                                   </label>
                                   <select 
@@ -1249,15 +1259,23 @@ export default function SubjectCommentApp() {
                                         [period]: { ...prev.periods[period], score: e.target.value }
                                       }
                                     }))}
-                                    className="w-full bg-slate-50 border border-slate-100 rounded-lg p-2 text-[11px] font-semibold outline-none focus:border-orange-200 transition-all"
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-semibold outline-none focus:border-orange-300 transition-all truncate"
                                   >
-                                    <option value="">--</option>
+                                    <option value="">-- Chưa chọn --</option>
                                     {headers.map(h => <option key={h} value={h}>{h}</option>)}
                                   </select>
+                                  {studentsData.length > 0 && (
+                                    <div
+                                      className="text-[11px] text-slate-500 bg-slate-50 border border-slate-100 rounded-md px-2 py-1 truncate"
+                                      title={colMapping.periods[period].score ? String(studentsData[0][colMapping.periods[period].score] ?? "") : ""}
+                                    >
+                                      {colMapping.periods[period].score ? String(studentsData[0][colMapping.periods[period].score] || "—") : "—"}
+                                    </div>
+                                  )}
                                 </div>
-                                <div className="col-span-1">
-                                  <label className="flex items-center gap-1.5 text-[9px] font-bold text-slate-400 uppercase mb-1.5">
-                                    <Trophy size={10} />
+                                <div className="min-w-0 flex flex-col gap-1.5">
+                                  <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500 uppercase">
+                                    <Trophy size={11} />
                                     Mức Đ.Giá
                                   </label>
                                   <select 
@@ -1269,15 +1287,23 @@ export default function SubjectCommentApp() {
                                         [period]: { ...prev.periods[period], level: e.target.value }
                                       }
                                     }))}
-                                    className="w-full bg-slate-50 border border-slate-100 rounded-lg p-2 text-[11px] font-semibold outline-none focus:border-orange-200 transition-all"
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-semibold outline-none focus:border-orange-300 transition-all truncate"
                                   >
-                                    <option value="">--</option>
+                                    <option value="">-- Chưa chọn --</option>
                                     {headers.map(h => <option key={h} value={h}>{h}</option>)}
                                   </select>
+                                  {studentsData.length > 0 && (
+                                    <div
+                                      className="text-[11px] text-slate-500 bg-slate-50 border border-slate-100 rounded-md px-2 py-1 truncate"
+                                      title={colMapping.periods[period].level ? String(studentsData[0][colMapping.periods[period].level] ?? "") : ""}
+                                    >
+                                      {colMapping.periods[period].level ? String(studentsData[0][colMapping.periods[period].level] || "—") : "—"}
+                                    </div>
+                                  )}
                                 </div>
-                                <div className="col-span-1">
-                                  <label className="flex items-center gap-1.5 text-[9px] font-bold text-blue-600 uppercase mb-1.5">
-                                    <MessageSquare size={10} />
+                                <div className="min-w-0 flex flex-col gap-1.5">
+                                  <label className="flex items-center gap-1.5 text-[10px] font-bold text-blue-600 uppercase">
+                                    <MessageSquare size={11} />
                                     Nhận xét
                                   </label>
                                   <select 
@@ -1290,30 +1316,23 @@ export default function SubjectCommentApp() {
                                       }
                                     }))}
                                     className={cn(
-                                      "w-full bg-blue-50/50 border border-blue-100 rounded-lg p-2 text-[11px] font-bold outline-none focus:border-blue-300 transition-all",
+                                      "w-full bg-blue-50/50 border border-blue-200 rounded-lg p-2 text-xs font-bold outline-none focus:border-blue-400 transition-all truncate",
                                       colMapping.periods[period].comment ? "text-blue-700" : "text-slate-400"
                                     )}
                                   >
-                                    <option value="">--</option>
+                                    <option value="">-- Chưa chọn --</option>
                                     {headers.map(h => <option key={h} value={h}>{h}</option>)}
                                   </select>
+                                  {studentsData.length > 0 && (
+                                    <div
+                                      className="text-[11px] text-blue-700/80 bg-blue-50/40 border border-blue-100 rounded-md px-2 py-1 truncate"
+                                      title={colMapping.periods[period].comment ? String(studentsData[0][colMapping.periods[period].comment] ?? "") : ""}
+                                    >
+                                      {colMapping.periods[period].comment ? String(studentsData[0][colMapping.periods[period].comment] || "—") : "—"}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
-                              
-                              {/* Small Data Preview for Period */}
-                              {studentsData.length > 0 && (
-                                <div className="grid grid-cols-3 gap-3 px-1">
-                                  <div className="text-[9px] text-slate-400 truncate">
-                                    {colMapping.periods[period].score ? String(studentsData[0][colMapping.periods[period].score] || "—") : ""}
-                                  </div>
-                                  <div className="text-[9px] text-slate-400 truncate">
-                                    {colMapping.periods[period].level ? String(studentsData[0][colMapping.periods[period].level] || "—") : ""}
-                                  </div>
-                                  <div className="text-[9px] text-slate-400 truncate">
-                                    {colMapping.periods[period].comment ? String(studentsData[0][colMapping.periods[period].comment] || "—") : ""}
-                                  </div>
-                                </div>
-                              )}
                             </div>
                           </div>
                         ))}
