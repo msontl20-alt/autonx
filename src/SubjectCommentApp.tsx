@@ -101,6 +101,7 @@ export default function SubjectCommentApp() {
   });
   const [autoLevel, setAutoLevel] = useState(true);
   const [addQualities, setAddQualities] = useState(false);
+  const [manualFirstNameCol, setManualFirstNameCol] = useState("");
 
   // Editable Comment Bank State
   const [subjectBank, setSubjectBank] = useState<SubjectBankType>(() => {
@@ -186,9 +187,43 @@ export default function SubjectCommentApp() {
     return null;
   };
 
-  const buildUniqueHeaders = (aoa: any[][], hIdx: number): string[] => {
+  const normalizeHeaderText = (val: any): string =>
+    String(val ?? "").replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const buildUniqueHeaders = (aoa: any[][], hIdx: number, ws?: XLSX.WorkSheet): string[] => {
     const headerRow = aoa[hIdx] || [];
-    const maxCols = headerRow.length;
+    const maxCols = Math.max(
+      headerRow.length,
+      hIdx > 0 && Array.isArray(aoa[hIdx - 1]) ? aoa[hIdx - 1].length : 0,
+      hIdx > 1 && Array.isArray(aoa[hIdx - 2]) ? aoa[hIdx - 2].length : 0
+    );
+    const merges: XLSX.Range[] = (ws && ws['!merges']) || [];
+
+    const getMergedHeaderText = (c: number): string => {
+      const own = normalizeHeaderText(headerRow[c]);
+      if (own) return own;
+
+      // Resolve explicit Excel merges covering (hIdx, c)
+      for (const m of merges) {
+        if (m.s.r <= hIdx && m.e.r >= hIdx && m.s.c <= c && m.e.c >= c) {
+          // Horizontally merged with a cell on the left (e.g. "Họ và tên" spanning C:D): leave right sub-col blank for firstName detection
+          if (c > m.s.c) return "";
+          const topVal = normalizeHeaderText(aoa[m.s.r]?.[m.s.c]);
+          if (topVal) return topVal;
+        }
+      }
+
+      // Fallback: check up to 2 rows above in the same column for vertically merged VnEdu headers (STT, Mã HS, Họ và tên...)
+      for (let r = hIdx - 1; r >= Math.max(0, hIdx - 2); r--) {
+        const upVal = normalizeHeaderText(aoa[r]?.[c]);
+        if (!upVal) continue;
+        const spansRight = merges.some(m => m.s.r === r && m.s.c === c && m.e.c > c);
+        if (spansRight && !/(ho va ten|ho ten|ho & ten|ten)/i.test(removeAccents(upVal))) continue;
+        if (!detectPeriodFromText(upVal)) return upVal;
+      }
+
+      return "";
+    };
 
     // Propagate period labels from up to 2 rows above (handles merged vnEdu headers)
     const parentPeriods: Array<"GK1" | "CK1" | "GK2" | "CK2" | null> = new Array(maxCols).fill(null);
@@ -197,7 +232,7 @@ export default function SubjectCommentApp() {
       if (!row || !Array.isArray(row)) continue;
       let lastPeriod: "GK1" | "CK1" | "GK2" | "CK2" | null = null;
       for (let c = 0; c < maxCols; c++) {
-        const cellText = String(row[c] ?? "").trim();
+        const cellText = normalizeHeaderText(row[c]);
         if (cellText) {
           lastPeriod = detectPeriodFromText(cellText);
         }
@@ -208,15 +243,18 @@ export default function SubjectCommentApp() {
     }
 
     const usedCounts = new Map<string, number>();
-    return headerRow.map((val, i) => {
-      const base = val !== undefined && val !== null && String(val).trim() ? String(val).trim() : `Column_${i}`;
+    const result: string[] = [];
+    for (let i = 0; i < maxCols; i++) {
+      const resolved = getMergedHeaderText(i);
+      const base = resolved || `Column_${i}`;
       const ownPeriod = detectPeriodFromText(base);
       const parentPeriod = parentPeriods[i];
       const label = (!ownPeriod && parentPeriod) ? `${parentPeriod} - ${base}` : base;
       const count = (usedCounts.get(label) || 0) + 1;
       usedCounts.set(label, count);
-      return count === 1 ? label : `${label} (${count})`;
-    });
+      result.push(count === 1 ? label : `${label} (${count})`);
+    }
+    return result;
   };
 
   const handleFiles = (file: File) => {
@@ -284,8 +322,9 @@ export default function SubjectCommentApp() {
           }
           setHeaderRowIndex(hIdx);
 
-          const h = buildUniqueHeaders(aoa, hIdx);
+          const h = buildUniqueHeaders(aoa, hIdx, ws);
           setHeaders(h);
+          setManualFirstNameCol("");
           setProcessProgress(95);
 
           const cleanFileName = removeAccents(file.name.toLowerCase());
@@ -539,9 +578,19 @@ export default function SubjectCommentApp() {
       if (periodInName) lastDetectedPeriod = periodInName;
 
       // 2. Global Fields
-      const fullNameScore = getScore(clean, ['ho va ten', 'ho ten', 'ho & ten', 'ten hoc sinh', 'ho ten hs', 'ten hs', 'hoten'], 10);
-      const partNameScore = getScore(clean, ['ho dem', 'ho lot', 'ho', 'ten'], 0);
-      const nScore = Math.max(fullNameScore, partNameScore);
+      const normalizedClean = clean.replace(/[-_/.,:()]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const isExcludedFromName = /(ten lop|ten truong|ten mon|hoc ky|hoc ki|hoan thanh|ket qua|diem|nhan xet|\bnx\b|xep loai|\bxl\b|\bmuc\b|ghi chu|ngay sinh|gioi tinh)/.test(normalizedClean);
+      let nScore = -1;
+      if (!isExcludedFromName) {
+        const fullNameScore = getScore(normalizedClean, ['ho va ten', 'ho ten', 'ho & ten', 'ten hoc sinh', 'ho ten hs', 'ten hs', 'hoten'], 20);
+        if (fullNameScore > -1) {
+          nScore = fullNameScore;
+        } else if (/(^| )(ho dem|ho lot)( |$)/.test(normalizedClean)) {
+          nScore = 15;
+        } else if (normalizedClean === 'ho' || normalizedClean === 'ten' || normalizedClean === 'ten rieng' || normalizedClean === 'ten goi') {
+          nScore = 10;
+        }
+      }
       if (nScore > scores.name.val) scores.name = { col, val: nScore };
 
       const iScore = getScore(clean, ['ma hoc sinh', 'ma so', 'mshs', 'id', 'ma hs', 'ma dinh danh', 'so hieu', 'stt', 'so thu tu']);
@@ -600,6 +649,7 @@ export default function SubjectCommentApp() {
   };
 
   const clearMappings = () => {
+    setManualFirstNameCol("");
     setColMapping({
       name: "",
       studentId: "",
@@ -1044,19 +1094,20 @@ export default function SubjectCommentApp() {
       }
       return nonEmpty > 0;
     };
-    const looksLikeNamePart = (col: string) => {
+    const looksLikeNamePart = (col: string, minWords = 1, maxWords = 4) => {
       let checked = 0;
       let textCount = 0;
-      for (let i = 0; i < Math.min(studentsData.length, 20); i++) {
+      for (let i = 0; i < Math.min(studentsData.length, 25); i++) {
         const val = String(studentsData[i][col] ?? "").trim();
         if (!val) continue;
         checked++;
         if (/^[\d.,/\-\s]+$/.test(val)) continue;
         if (/^[A-Za-z]{1,2}$/.test(val)) continue;
-        if (val.split(/\s+/).length > 3) continue;
+        const words = val.split(/\s+/).length;
+        if (words < minWords || words > maxWords) continue;
         if (/^[\p{L}\s'-]+$/u.test(val)) textCount++;
       }
-      return checked > 0 && textCount / checked >= 0.7;
+      return checked > 0 && textCount / checked >= 0.6;
     };
 
     const fullNameIdx = normalizedHeaders.findIndex(n =>
@@ -1071,37 +1122,58 @@ export default function SubjectCommentApp() {
       (n === 'ten' || n === 'ten rieng' || n === 'ten goi')
     );
 
+    const mappedPeriodCols = new Set<string>();
+    (["GK1", "CK1", "GK2", "CK2"] as const).forEach(p => {
+      const pm = colMapping.periods[p];
+      if (pm.score) mappedPeriodCols.add(pm.score);
+      if (pm.level) mappedPeriodCols.add(pm.level);
+      if (pm.comment) mappedPeriodCols.add(pm.comment);
+    });
+
     let mainIdx = -1;
     let secondIdx = -1;
     let secondLabel = '';
 
-    if (lastNameIdx !== -1 && firstNameIdx !== -1) {
+    // Respect manual user selection for main name column first
+    if (colMapping.name && headers.includes(colMapping.name)) {
+      mainIdx = headers.indexOf(colMapping.name);
+    } else if (lastNameIdx !== -1 && firstNameIdx !== -1) {
       mainIdx = lastNameIdx;
-      secondIdx = firstNameIdx;
-      secondLabel = headers[firstNameIdx];
-    } else if (fullNameIdx !== -1 && firstNameIdx !== -1) {
+    } else if (fullNameIdx !== -1) {
       mainIdx = fullNameIdx;
+    } else if (lastNameIdx !== -1) {
+      mainIdx = lastNameIdx;
+    } else if (firstNameIdx !== -1) {
+      mainIdx = firstNameIdx;
+    } else {
+      // Data-content fallback: scan first 6 non-period columns for Vietnamese full names (2–5 words)
+      for (let i = 0; i < Math.min(headers.length, 6); i++) {
+        const col = headers[i];
+        const norm = normalizedHeaders[i];
+        if (mappedPeriodCols.has(col)) continue;
+        if (/(stt|ma hs|ma hoc sinh|mshs|ngay sinh|gioi tinh|diem|xep loai|\bxl\b|nhan xet|\bnx\b)/.test(norm)) continue;
+        if (looksLikeNamePart(col, 2, 5)) {
+          mainIdx = i;
+          break;
+        }
+      }
+    }
+
+    // Second name column: manual override > explicit "Tên" column > merged VnEdu adjacent Column_*
+    if (manualFirstNameCol === '__NONE__') {
+      secondIdx = -1;
+      secondLabel = '';
+    } else if (manualFirstNameCol && headers.includes(manualFirstNameCol) && headers.indexOf(manualFirstNameCol) !== mainIdx) {
+      secondIdx = headers.indexOf(manualFirstNameCol);
+      secondLabel = isPlaceholderCol(manualFirstNameCol) ? 'Tên' : manualFirstNameCol;
+    } else if (firstNameIdx !== -1 && firstNameIdx !== mainIdx) {
       secondIdx = firstNameIdx;
       secondLabel = headers[firstNameIdx];
-    } else {
-      mainIdx = fullNameIdx !== -1 ? fullNameIdx : (colMapping.name ? headers.indexOf(colMapping.name) : -1);
-      if (mainIdx === -1 && lastNameIdx !== -1) mainIdx = lastNameIdx;
-      if (mainIdx === -1 && firstNameIdx !== -1) mainIdx = firstNameIdx;
-
-      // Detect merged VnEdu "Họ và tên" spanning 2 columns (e.g. C:D where D holds first name)
-      if (mainIdx !== -1 && mainIdx + 1 < headers.length) {
-        const nextCol = headers[mainIdx + 1];
-        if (isPlaceholderCol(nextCol) && hasRowValues(nextCol) && looksLikeNamePart(nextCol)) {
-          const ws = workbook && sheetName ? workbook.Sheets[sheetName] : null;
-          const merges = (ws && ws['!merges']) || [];
-          const isMergedWithMain = merges.some(
-            (m: XLSX.Range) => m.s.r <= headerRowIndex && m.e.r >= headerRowIndex && m.s.c === mainIdx && m.e.c >= mainIdx + 1
-          );
-          if (isMergedWithMain || looksLikeNamePart(nextCol)) {
-            secondIdx = mainIdx + 1;
-            secondLabel = 'Tên';
-          }
-        }
+    } else if (mainIdx !== -1 && mainIdx + 1 < headers.length) {
+      const nextCol = headers[mainIdx + 1];
+      if (!mappedPeriodCols.has(nextCol) && isPlaceholderCol(nextCol) && hasRowValues(nextCol) && looksLikeNamePart(nextCol, 1, 4)) {
+        secondIdx = mainIdx + 1;
+        secondLabel = 'Tên';
       }
     }
 
@@ -1110,7 +1182,7 @@ export default function SubjectCommentApp() {
     const secondCol = secondIdx !== -1 ? headers[secondIdx] : '';
 
     return { mainCol, mainLabel, secondCol, secondLabel };
-  }, [headers, colMapping.name, studentsData, workbook, sheetName, headerRowIndex]);
+  }, [headers, colMapping, manualFirstNameCol, studentsData]);
 
   const getStudentDisplayName = useCallback((student: StudentData) => {
     const part1 = studentNameCols.mainCol ? String(student[studentNameCols.mainCol] ?? "").trim() : "";
@@ -1617,6 +1689,57 @@ export default function SubjectCommentApp() {
                 </div>
 
                 <div className="p-4 space-y-6">
+                  {/* Student Name Column Mapping */}
+                  {headers.length > 0 && (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                      <div className="flex items-center gap-2 mb-3">
+                        <div className="h-4 w-1 bg-blue-500 rounded-full" />
+                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Cột tên học sinh (Theo mẫu Excel)</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="min-w-0 flex flex-col gap-1.5">
+                          <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500 uppercase">
+                            <User size={11} />
+                            Họ và tên / Họ đệm
+                          </label>
+                          <select
+                            value={studentNameCols.mainCol}
+                            onChange={(e) => setColMapping(prev => ({ ...prev, name: e.target.value }))}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-semibold outline-none focus:border-blue-400 transition-all truncate"
+                          >
+                            <option value="">-- Tự động / Chưa chọn --</option>
+                            {headers.map(h => <option key={h} value={h}>{h}</option>)}
+                          </select>
+                          {studentsData.length > 0 && studentNameCols.mainCol && (
+                            <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-100 rounded-md px-2 py-1 truncate">
+                              Mẫu dòng 1: <b>{String(studentsData[0][studentNameCols.mainCol] || "—")}</b>
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex flex-col gap-1.5">
+                          <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500 uppercase">
+                            <User size={11} />
+                            Cột Tên riêng (nếu Excel tách 2 cột)
+                          </label>
+                          <select
+                            value={manualFirstNameCol || studentNameCols.secondCol}
+                            onChange={(e) => setManualFirstNameCol(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-semibold outline-none focus:border-blue-400 transition-all truncate"
+                          >
+                            <option value="">-- Tự động --</option>
+                            <option value="__NONE__">-- Không dùng cột phụ --</option>
+                            {headers.map(h => <option key={h} value={h}>{h}</option>)}
+                          </select>
+                          {studentsData.length > 0 && studentNameCols.secondCol && (
+                            <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-100 rounded-md px-2 py-1 truncate">
+                              Mẫu dòng 1: <b>{String(studentsData[0][studentNameCols.secondCol] || "—")}</b>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Period Mappings */}
                   {selectedPeriods.size > 0 && (
                     <div className="space-y-4">
