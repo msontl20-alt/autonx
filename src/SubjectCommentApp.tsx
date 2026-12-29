@@ -25,7 +25,10 @@ import {
   Type,
   Trophy,
   LayoutGrid,
-  AlertTriangle
+  AlertTriangle,
+  Plus,
+  Check,
+  BookOpen
 } from 'lucide-react';
 import {cn} from '@/src/lib/utils';
 import {
@@ -42,6 +45,27 @@ interface StudentData {
   _rowIndex: number;
   [key: string]: any;
 }
+
+type SubjectBankType = Record<string, Record<string, Record<string, string[]>>>;
+type QualityLevel = 'good' | 'fair' | 'poor';
+type QualityGroup = 'competencies' | 'qualities';
+type QualityBankType = Record<QualityGroup, Record<QualityLevel, string[]>>;
+
+const getDefaultQualityBank = (): QualityBankType => ({
+  competencies: {
+    good: [...competenciesGood],
+    fair: [...competenciesFair],
+    poor: [...competenciesPoor],
+  },
+  qualities: {
+    good: [...qualitiesGood],
+    fair: [...qualitiesFair],
+    poor: [...qualitiesPoor],
+  },
+});
+
+const getDefaultSubjectBank = (): SubjectBankType =>
+  JSON.parse(JSON.stringify(ALL_SUBJECTS_BANK));
 
 export default function SubjectCommentApp() {
   const [rawDataAOA, setRawDataAOA] = useState<any[][]>([]);
@@ -77,6 +101,52 @@ export default function SubjectCommentApp() {
   });
   const [autoLevel, setAutoLevel] = useState(true);
   const [addQualities, setAddQualities] = useState(false);
+
+  // Editable Comment Bank State
+  const [subjectBank, setSubjectBank] = useState<SubjectBankType>(() => {
+    try {
+      const saved = localStorage.getItem('subject_comment_bank_v1');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {
+      console.error("Error loading subject bank", e);
+    }
+    return getDefaultSubjectBank();
+  });
+  const [qualityBank, setQualityBank] = useState<QualityBankType>(() => {
+    try {
+      const saved = localStorage.getItem('subject_quality_bank_v1');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {
+      console.error("Error loading quality bank", e);
+    }
+    return getDefaultQualityBank();
+  });
+  const [isBankModalOpen, setIsBankModalOpen] = useState(false);
+  const [bankTab, setBankTab] = useState<'subject' | 'quality'>('subject');
+  const [bankSubject, setBankSubject] = useState('Toán');
+  const [bankGrade, setBankGrade] = useState('general');
+  const [bankCategory, setBankCategory] = useState<'excellent' | 'good' | 'fair' | 'poor'>('excellent');
+  const [bankQualityGroup, setBankQualityGroup] = useState<QualityGroup>('competencies');
+  const [bankQualityLevel, setBankQualityLevel] = useState<QualityLevel>('good');
+  const [newBankSentence, setNewBankSentence] = useState('');
+  const [editingBankIndex, setEditingBankIndex] = useState<number | null>(null);
+  const [editingBankText, setEditingBankText] = useState('');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('subject_comment_bank_v1', JSON.stringify(subjectBank));
+    } catch (e) {
+      console.error("Error saving subject bank", e);
+    }
+  }, [subjectBank]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('subject_quality_bank_v1', JSON.stringify(qualityBank));
+    } catch (e) {
+      console.error("Error saving quality bank", e);
+    }
+  }, [qualityBank]);
 
   // UI State
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error'} | null>(null);
@@ -649,8 +719,8 @@ export default function SubjectCommentApp() {
       return;
     }
 
-    const subjectData = ALL_SUBJECTS_BANK[subject] || ALL_SUBJECTS_BANK["Toán"];
-    const bank = subjectData[gradeLevel] || subjectData["general"];
+    const subjectData = subjectBank[subject] || subjectBank["Toán"] || ALL_SUBJECTS_BANK["Toán"];
+    const bank = subjectData[gradeLevel] || subjectData["general"] || { excellent: [], good: [], fair: [], poor: [] };
     
     // Use a random offset for rotation to avoid the same distribution every time
     const randomOffset = Math.floor(Math.random() * 100);
@@ -705,18 +775,18 @@ export default function SubjectCommentApp() {
         }
 
         const variations = bank[category] || [];
-        let comment = variations[(idx + randomOffset) % variations.length] || variations[0] || "";
+        let comment = variations.length > 0 ? variations[(idx + randomOffset) % variations.length] : "";
         
         if (addQualities) {
-          const qualCat = (category === "excellent" || category === "good") ? "good" : (category === "fair" ? "fair" : "poor");
+          const qualCat: QualityLevel = (category === "excellent" || category === "good") ? "good" : (category === "fair" ? "fair" : "poor");
           
-          const cVariations = qualCat === "good" ? competenciesGood : (qualCat === "fair" ? competenciesFair : competenciesPoor);
-          const qVariations = qualCat === "good" ? qualitiesGood : (qualCat === "fair" ? qualitiesFair : qualitiesPoor);
+          const cVariations = qualityBank.competencies[qualCat] || [];
+          const qVariations = qualityBank.qualities[qualCat] || [];
           
-          const comp = cVariations[(idx + randomOffset) % cVariations.length] || cVariations[0] || "";
-          const qual = qVariations[(idx + randomOffset) % qVariations.length] || qVariations[0] || "";
+          const comp = cVariations.length > 0 ? cVariations[(idx + randomOffset) % cVariations.length] : "";
+          const qual = qVariations.length > 0 ? qVariations[(idx + randomOffset) % qVariations.length] : "";
           
-          comment += ` ${comp} ${qual}`;
+          comment = [comment, comp, qual].filter(Boolean).join(' ');
         }
         
         updatedStudent[pMap.comment] = comment;
@@ -901,9 +971,9 @@ export default function SubjectCommentApp() {
   const handleShuffleComments = () => {
     if (studentsData.length === 0 || selectedPeriods.size === 0) return;
     
-    const subjectData = ALL_SUBJECTS_BANK[subject] || ALL_SUBJECTS_BANK["Toán"];
-    const bank = subjectData[gradeLevel] || subjectData["general"];
-    const getRandom = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
+    const subjectData = subjectBank[subject] || subjectBank["Toán"] || ALL_SUBJECTS_BANK["Toán"];
+    const bank = subjectData[gradeLevel] || subjectData["general"] || { excellent: [], good: [], fair: [], poor: [] };
+    const getRandom = (arr: string[]) => arr.length > 0 ? arr[Math.floor(Math.random() * arr.length)] : "";
 
     const newStudents = studentsData.map(s => {
       const name = String(s[colMapping.name] || "").trim();
@@ -944,10 +1014,10 @@ export default function SubjectCommentApp() {
 
         let comment = getRandom(bank[category] || []);
         if (addQualities) {
-          const qualCat = (category === "excellent" || category === "good") ? "good" : (category === "fair" ? "fair" : "poor");
-          const comp = getRandom(qualCat === "good" ? competenciesGood : (qualCat === "fair" ? competenciesFair : competenciesPoor));
-          const qual = getRandom(qualCat === "good" ? qualitiesGood : (qualCat === "fair" ? qualitiesFair : qualitiesPoor));
-          comment += ` ${comp} ${qual}`;
+          const qualCat: QualityLevel = (category === "excellent" || category === "good") ? "good" : (category === "fair" ? "fair" : "poor");
+          const comp = getRandom(qualityBank.competencies[qualCat] || []);
+          const qual = getRandom(qualityBank.qualities[qualCat] || []);
+          comment = [comment, comp, qual].filter(Boolean).join(' ');
         }
         updatedStudent[pMap.comment] = comment;
       });
@@ -1114,9 +1184,167 @@ export default function SubjectCommentApp() {
     setEditingStudent(null);
   };
 
+  const openBankModal = () => {
+    setBankSubject(subjectBank[subject] ? subject : (Object.keys(subjectBank)[0] || "Toán"));
+    setBankGrade(gradeLevel);
+    setEditingBankIndex(null);
+    setEditingBankText('');
+    setNewBankSentence('');
+    setIsBankModalOpen(true);
+  };
+
+  const currentBankSentences = useMemo(() => {
+    if (bankTab === 'subject') {
+      return subjectBank[bankSubject]?.[bankGrade]?.[bankCategory] || [];
+    }
+    return qualityBank[bankQualityGroup][bankQualityLevel] || [];
+  }, [bankTab, subjectBank, bankSubject, bankGrade, bankCategory, qualityBank, bankQualityGroup, bankQualityLevel]);
+
+  const hasSpecificGradeBank = useMemo(() => {
+    if (bankTab !== 'subject') return true;
+    return Boolean(subjectBank[bankSubject]?.[bankGrade]);
+  }, [bankTab, subjectBank, bankSubject, bankGrade]);
+
+  const handleAddBankSentence = () => {
+    const text = newBankSentence.trim();
+    if (!text) return;
+    if (bankTab === 'subject') {
+      setSubjectBank(prev => {
+        const nextSubject = { ...(prev[bankSubject] || {}) };
+        const nextGrade = {
+          excellent: [...(nextSubject[bankGrade]?.excellent || [])],
+          good: [...(nextSubject[bankGrade]?.good || [])],
+          fair: [...(nextSubject[bankGrade]?.fair || [])],
+          poor: [...(nextSubject[bankGrade]?.poor || [])],
+        };
+        nextGrade[bankCategory] = [...nextGrade[bankCategory], text];
+        nextSubject[bankGrade] = nextGrade;
+        return { ...prev, [bankSubject]: nextSubject };
+      });
+    } else {
+      setQualityBank(prev => ({
+        ...prev,
+        [bankQualityGroup]: {
+          ...prev[bankQualityGroup],
+          [bankQualityLevel]: [...(prev[bankQualityGroup][bankQualityLevel] || []), text],
+        },
+      }));
+    }
+    setNewBankSentence('');
+    showToast("Đã thêm câu nhận xét mới!");
+  };
+
+  const handleSaveBankSentence = (idx: number) => {
+    const text = editingBankText.trim();
+    if (!text) return;
+    if (bankTab === 'subject') {
+      setSubjectBank(prev => {
+        const nextSubject = { ...(prev[bankSubject] || {}) };
+        const nextGrade = {
+          excellent: [...(nextSubject[bankGrade]?.excellent || [])],
+          good: [...(nextSubject[bankGrade]?.good || [])],
+          fair: [...(nextSubject[bankGrade]?.fair || [])],
+          poor: [...(nextSubject[bankGrade]?.poor || [])],
+        };
+        nextGrade[bankCategory] = nextGrade[bankCategory].map((item, i) => i === idx ? text : item);
+        nextSubject[bankGrade] = nextGrade;
+        return { ...prev, [bankSubject]: nextSubject };
+      });
+    } else {
+      setQualityBank(prev => ({
+        ...prev,
+        [bankQualityGroup]: {
+          ...prev[bankQualityGroup],
+          [bankQualityLevel]: prev[bankQualityGroup][bankQualityLevel].map((item, i) => i === idx ? text : item),
+        },
+      }));
+    }
+    setEditingBankIndex(null);
+    setEditingBankText('');
+    showToast("Đã cập nhật câu nhận xét!");
+  };
+
+  const handleDeleteBankSentence = (idx: number) => {
+    if (!window.confirm("Bạn có chắc chắn muốn xóa câu nhận xét này?")) return;
+    if (bankTab === 'subject') {
+      setSubjectBank(prev => {
+        const nextSubject = { ...(prev[bankSubject] || {}) };
+        const nextGrade = {
+          excellent: [...(nextSubject[bankGrade]?.excellent || [])],
+          good: [...(nextSubject[bankGrade]?.good || [])],
+          fair: [...(nextSubject[bankGrade]?.fair || [])],
+          poor: [...(nextSubject[bankGrade]?.poor || [])],
+        };
+        nextGrade[bankCategory] = nextGrade[bankCategory].filter((_, i) => i !== idx);
+        nextSubject[bankGrade] = nextGrade;
+        return { ...prev, [bankSubject]: nextSubject };
+      });
+    } else {
+      setQualityBank(prev => ({
+        ...prev,
+        [bankQualityGroup]: {
+          ...prev[bankQualityGroup],
+          [bankQualityLevel]: prev[bankQualityGroup][bankQualityLevel].filter((_, i) => i !== idx),
+        },
+      }));
+    }
+    if (editingBankIndex === idx) {
+      setEditingBankIndex(null);
+      setEditingBankText('');
+    }
+    showToast("Đã xóa câu nhận xét!");
+  };
+
+  const handleCopyGeneralToGrade = () => {
+    const general = subjectBank[bankSubject]?.general;
+    if (!general) return;
+    setSubjectBank(prev => ({
+      ...prev,
+      [bankSubject]: {
+        ...(prev[bankSubject] || {}),
+        [bankGrade]: JSON.parse(JSON.stringify(general)),
+      },
+    }));
+    showToast(`Đã sao chép mẫu câu từ "Chung" sang Lớp ${bankGrade}!`);
+  };
+
+  const handleResetBank = () => {
+    if (bankTab === 'subject') {
+      if (!window.confirm("Khôi phục toàn bộ ngân hàng câu nhận xét môn học về mặc định? Các câu bạn đã sửa/thêm sẽ bị mất.")) return;
+      setSubjectBank(getDefaultSubjectBank());
+      showToast("Đã khôi phục ngân hàng câu môn học mặc định!");
+    } else {
+      if (!window.confirm("Khôi phục toàn bộ ngân hàng câu Năng lực & Phẩm chất ghép về mặc định?")) return;
+      setQualityBank(getDefaultQualityBank());
+      showToast("Đã khôi phục ngân hàng câu Năng lực & Phẩm chất mặc định!");
+    }
+    setEditingBankIndex(null);
+    setEditingBankText('');
+  };
+
   return (
     <div className="flex flex-col flex-grow">
-      <main className="flex-grow flex flex-col gap-8">
+      <main className="flex-grow flex flex-col gap-6">
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white/80 backdrop-blur-xl rounded-2xl shadow-sm border border-white px-5 py-3.5">
+          <div className="flex items-center gap-3">
+            <div className="bg-blue-100 text-blue-600 p-2 rounded-xl">
+              <BookOpen size={18} />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-gray-800 leading-tight">Nhận xét môn học tự động</h2>
+              <p className="text-[11px] text-gray-400">Tùy chỉnh ngân hàng mẫu câu nhận xét trước hoặc sau khi tải file Excel</p>
+            </div>
+          </div>
+          <button
+            onClick={openBankModal}
+            className="flex items-center gap-2 px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition-all active:scale-95"
+          >
+            <Pencil size={14} />
+            Chỉnh sửa câu nhận xét
+          </button>
+        </div>
+
         {/* Top Section */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Step 1: Upload */}
@@ -1242,7 +1470,7 @@ export default function SubjectCommentApp() {
                     onChange={(e) => setSubject(e.target.value)}
                     className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm font-medium focus:ring-2 focus:ring-blue-500 outline-none"
                   >
-                    {Object.keys(ALL_SUBJECTS_BANK).map(s => <option key={s} value={s}>{s}</option>)}
+                    {Object.keys(subjectBank).map(s => <option key={s} value={s}>{s}</option>)}
                   </select>
                 </div>
                 <div>
@@ -1944,6 +2172,333 @@ export default function SubjectCommentApp() {
                 >
                   <Save size={18} />
                   Lưu thay đổi
+                </button>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Comment Bank Editor Modal */}
+      <AnimatePresence>
+        {isBankModalOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsBankModalOpen(false)}
+              className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[60]"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, x: "-50%", y: "-46%" }}
+              animate={{ opacity: 1, scale: 1, x: "-50%", y: "-50%" }}
+              exit={{ opacity: 0, scale: 0.95, x: "-50%", y: "-46%" }}
+              className="fixed top-1/2 left-1/2 z-[70] bg-white rounded-3xl shadow-2xl w-[95%] max-w-4xl max-h-[88vh] flex flex-col border border-gray-100 overflow-hidden"
+            >
+              {/* Header */}
+              <div className="bg-indigo-600 px-6 py-4 text-white flex justify-between items-center">
+                <div className="flex items-center gap-3">
+                  <div className="bg-white/20 p-2 rounded-xl">
+                    <BookOpen size={20} />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-lg leading-tight">Ngân hàng câu nhận xét</h3>
+                    <p className="text-indigo-100 text-[11px]">Thêm, sửa hoặc xóa mẫu câu — tự động lưu trên trình duyệt này</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleResetBank}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-white/15 hover:bg-white/25 rounded-xl text-xs font-bold transition-colors"
+                    title="Khôi phục mặc định"
+                  >
+                    <RotateCcw size={14} />
+                    Mặc định
+                  </button>
+                  <button
+                    onClick={() => setIsBankModalOpen(false)}
+                    className="hover:bg-white/15 p-2 rounded-full transition-colors"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Sub-tabs */}
+              <div className="flex border-b border-gray-200 bg-gray-50 px-6">
+                <button
+                  onClick={() => {
+                    setBankTab('subject');
+                    setEditingBankIndex(null);
+                    setEditingBankText('');
+                  }}
+                  className={cn(
+                    "py-3.5 px-5 text-xs font-bold border-b-2 -mb-[1px] transition-all flex items-center gap-2",
+                    bankTab === 'subject'
+                      ? "border-indigo-600 text-indigo-700 bg-white"
+                      : "border-transparent text-gray-500 hover:text-gray-700"
+                  )}
+                >
+                  <Book size={14} />
+                  Câu nhận xét theo môn học
+                </button>
+                <button
+                  onClick={() => {
+                    setBankTab('quality');
+                    setEditingBankIndex(null);
+                    setEditingBankText('');
+                  }}
+                  className={cn(
+                    "py-3.5 px-5 text-xs font-bold border-b-2 -mb-[1px] transition-all flex items-center gap-2",
+                    bankTab === 'quality'
+                      ? "border-indigo-600 text-indigo-700 bg-white"
+                      : "border-transparent text-gray-500 hover:text-gray-700"
+                  )}
+                >
+                  <Users size={14} />
+                  Năng lực & Phẩm chất ghép
+                </button>
+              </div>
+
+              {/* Filters */}
+              <div className="p-5 bg-gray-50/70 border-b border-gray-200 space-y-4">
+                {bankTab === 'subject' ? (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Môn học</label>
+                      <select
+                        value={bankSubject}
+                        onChange={(e) => {
+                          setBankSubject(e.target.value);
+                          setEditingBankIndex(null);
+                        }}
+                        className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                      >
+                        {Object.keys(subjectBank).map(s => (
+                          <option key={s} value={s}>{s}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Khối lớp</label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(["general", "1", "2", "3", "4", "5"] as const).map(lvl => (
+                          <button
+                            key={lvl}
+                            onClick={() => {
+                              setBankGrade(lvl);
+                              setEditingBankIndex(null);
+                            }}
+                            className={cn(
+                              "px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all",
+                              bankGrade === lvl
+                                ? "bg-indigo-600 border-indigo-600 text-white"
+                                : "bg-white border-gray-200 text-gray-600 hover:border-indigo-300"
+                            )}
+                          >
+                            {lvl === 'general' ? 'Chung' : `Lớp ${lvl}`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Mức đánh giá</label>
+                      <select
+                        value={bankCategory}
+                        onChange={(e) => {
+                          setBankCategory(e.target.value as 'excellent' | 'good' | 'fair' | 'poor');
+                          setEditingBankIndex(null);
+                        }}
+                        className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                      >
+                        <option value="excellent">Xuất sắc / Tốt (≥9đ, T)</option>
+                        <option value="good">Tốt / Khá (7–&lt;9đ, H)</option>
+                        <option value="fair">Hoàn thành (5–&lt;7đ, H)</option>
+                        <option value="poor">Chưa hoàn thành (&lt;5đ, C)</option>
+                      </select>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Nhóm câu ghép</label>
+                      <div className="flex gap-2">
+                        {([
+                          { key: 'competencies', label: 'Năng lực' },
+                          { key: 'qualities', label: 'Phẩm chất' }
+                        ] as const).map(item => (
+                          <button
+                            key={item.key}
+                            onClick={() => {
+                              setBankQualityGroup(item.key);
+                              setEditingBankIndex(null);
+                            }}
+                            className={cn(
+                              "flex-1 px-4 py-2 rounded-xl text-xs font-bold border transition-all",
+                              bankQualityGroup === item.key
+                                ? "bg-indigo-600 border-indigo-600 text-white"
+                                : "bg-white border-gray-200 text-gray-600 hover:border-indigo-300"
+                            )}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Mức đánh giá</label>
+                      <div className="flex gap-2">
+                        {([
+                          { key: 'good', label: 'Tốt' },
+                          { key: 'fair', label: 'Đạt / Khá' },
+                          { key: 'poor', label: 'Cần cố gắng' }
+                        ] as const).map(item => (
+                          <button
+                            key={item.key}
+                            onClick={() => {
+                              setBankQualityLevel(item.key);
+                              setEditingBankIndex(null);
+                            }}
+                            className={cn(
+                              "flex-1 px-3 py-2 rounded-xl text-xs font-bold border transition-all",
+                              bankQualityLevel === item.key
+                                ? "bg-indigo-600 border-indigo-600 text-white"
+                                : "bg-white border-gray-200 text-gray-600 hover:border-indigo-300"
+                            )}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {bankTab === 'subject' && bankGrade !== 'general' && !hasSpecificGradeBank && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-800">
+                    <span className="flex items-center gap-2">
+                      <AlertTriangle size={14} className="text-amber-600 flex-shrink-0" />
+                      Môn <b>{bankSubject}</b> chưa có mẫu riêng cho <b>Lớp {bankGrade}</b> (hiện đang dùng chung mẫu <b>Chung</b>).
+                    </span>
+                    <button
+                      onClick={handleCopyGeneralToGrade}
+                      className="px-3 py-1 bg-white border border-amber-300 rounded-lg font-bold text-amber-800 hover:bg-amber-100 transition-colors"
+                    >
+                      Sao chép từ Chung để sửa riêng
+                    </button>
+                  </div>
+                )}
+
+                {/* Add new sentence */}
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newBankSentence}
+                    onChange={(e) => setNewBankSentence(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleAddBankSentence();
+                    }}
+                    placeholder="Nhập câu nhận xét mới rồi nhấn Enter hoặc bấm Thêm..."
+                    className="flex-grow bg-white border border-gray-200 rounded-xl px-4 py-2.5 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  />
+                  <button
+                    onClick={handleAddBankSentence}
+                    className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 whitespace-nowrap"
+                  >
+                    <Plus size={15} />
+                    Thêm câu
+                  </button>
+                </div>
+              </div>
+
+              {/* Sentences List */}
+              <div className="flex-grow overflow-y-auto p-5 space-y-2.5 bg-white">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
+                    Danh sách mẫu câu
+                  </span>
+                  <span className="text-[11px] font-bold bg-indigo-50 text-indigo-700 px-2.5 py-0.5 rounded-full border border-indigo-100">
+                    {currentBankSentences.length} câu
+                  </span>
+                </div>
+
+                {currentBankSentences.length === 0 ? (
+                  <div className="py-10 text-center text-gray-400 border border-dashed border-gray-200 rounded-2xl">
+                    <p className="text-xs">Chưa có mẫu câu nào cho mục này. Hãy thêm câu mới ở ô phía trên.</p>
+                  </div>
+                ) : (
+                  currentBankSentences.map((sentence, idx) => (
+                    <div
+                      key={`${bankTab}-${bankSubject}-${bankGrade}-${bankCategory}-${bankQualityGroup}-${bankQualityLevel}-${idx}`}
+                      className="flex items-start gap-3 p-3.5 rounded-2xl border border-gray-200 bg-gray-50/50 hover:border-indigo-200 transition-all group"
+                    >
+                      <span className="text-[11px] font-bold text-gray-400 w-6 text-center pt-1 flex-shrink-0">
+                        {idx + 1}.
+                      </span>
+                      {editingBankIndex === idx ? (
+                        <div className="flex-grow flex flex-col gap-2">
+                          <textarea
+                            value={editingBankText}
+                            onChange={(e) => setEditingBankText(e.target.value)}
+                            className="w-full p-2.5 bg-white border border-indigo-300 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500/20 outline-none resize-none h-20"
+                            autoFocus
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button
+                              onClick={() => {
+                                setEditingBankIndex(null);
+                                setEditingBankText('');
+                              }}
+                              className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-gray-200 text-gray-600 hover:bg-gray-300"
+                            >
+                              Hủy
+                            </button>
+                            <button
+                              onClick={() => handleSaveBankSentence(idx)}
+                              className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-600 text-white hover:bg-indigo-700 flex items-center gap-1"
+                            >
+                              <Check size={13} />
+                              Lưu
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="flex-grow text-xs text-gray-700 leading-relaxed pt-1">{sentence}</p>
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <button
+                              onClick={() => {
+                                setEditingBankIndex(idx);
+                                setEditingBankText(sentence);
+                              }}
+                              className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                              title="Chỉnh sửa câu này"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteBankSentence(idx)}
+                              className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                              title="Xóa câu này"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="px-6 py-3.5 bg-gray-50 border-t border-gray-200 flex justify-end">
+                <button
+                  onClick={() => setIsBankModalOpen(false)}
+                  className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all active:scale-95"
+                >
+                  Đóng & áp dụng
                 </button>
               </div>
             </motion.div>

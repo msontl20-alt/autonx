@@ -15,7 +15,7 @@ import { cn } from '@/src/lib/utils';
 type AppTab = 'subject' | 'competency';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<AppTab>('competency');
+  const [activeTab, setActiveTab] = useState<AppTab>('subject');
 
   return (
     <div className="flex flex-col min-h-screen bg-gray-50">
