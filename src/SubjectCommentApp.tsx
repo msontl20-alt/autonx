@@ -24,17 +24,12 @@ import {
   MessageSquare,
   Type,
   Trophy,
-  LayoutGrid
+  LayoutGrid,
+  AlertTriangle
 } from 'lucide-react';
 import {cn} from '@/src/lib/utils';
 import {
-  ALL_SUBJECTS_BANK,
-  competenciesGood,
-  competenciesFair,
-  competenciesPoor,
-  qualitiesGood,
-  qualitiesFair,
-  qualitiesPoor
+  ALL_SUBJECTS_BANK
 } from './constants';
 
 interface StudentData {
@@ -75,7 +70,6 @@ export default function SubjectCommentApp() {
     }
   });
   const [autoLevel, setAutoLevel] = useState(true);
-  const [addQualities, setAddQualities] = useState(true);
 
   // UI State
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error'} | null>(null);
@@ -452,7 +446,9 @@ export default function SubjectCommentApp() {
       if (/(nhan xet|nhanxet|loi phe|\bnx\b|ghi chu|muc|xep loai|\bxl\b)/.test(normalized)) {
         return -1;
       }
-      return getScore(normalized, ['diem ktdk', 'diem kiem tra', 'diem so', 'diem', 'ktdk', 'kiem tra']);
+      const matched = getScore(normalized, ['diem ktdk', 'diem kiem tra', 'diem so', 'diem', 'ktdk', 'kiem tra', 'kt ck', 'kt gk']);
+      if (matched > -1) return matched;
+      return /\bkt\b/.test(normalized) ? 12 : -1;
     };
 
     let lastDetectedPeriod: "GK1" | "CK1" | "GK2" | "CK2" | null = null;
@@ -649,30 +645,49 @@ export default function SubjectCommentApp() {
     
     // Use a random offset for rotation to avoid the same distribution every time
     const randomOffset = Math.floor(Math.random() * 100);
+    let missingWarnCount = 0;
 
     const newStudents = studentsData.map((s, idx) => {
       const name = String(s[effectiveMapping.name] || "").trim();
       if (!name || name.toLowerCase().includes('tổng')) return s;
 
       let updatedStudent = { ...s };
+      let studentMissing = false;
 
       selectedPeriods.forEach(period => {
         const pMap = effectiveMapping.periods[period];
         if (!pMap.comment) return;
 
-        let scoreStr = pMap.score ? String(s[pMap.score]).replace(',', '.') : "";
-        let levelStr = pMap.level ? String(s[pMap.level]).toUpperCase().trim() : "";
+        let scoreStr = pMap.score ? String(s[pMap.score] ?? "").trim().replace(',', '.') : "";
+        let levelStr = pMap.level ? String(s[pMap.level] ?? "").toUpperCase().trim() : "";
         
         const isMidTerm = period.startsWith("GK");
+        if (autoLevel && pMap.level && !isMidTerm && scoreStr !== "") {
+          const scoreValue = parseFloat(scoreStr);
+          if (!isNaN(scoreValue)) {
+            const autoLvl = scoreValue >= 7 ? 'T' : (scoreValue >= 5 ? 'H' : 'C');
+            updatedStudent[pMap.level] = autoLvl;
+            levelStr = autoLvl;
+          }
+        }
+
+        const missingScore = Boolean(pMap.score) && scoreStr === "";
+        const missingLevel = Boolean(pMap.level) && levelStr === "";
+        if (missingScore || missingLevel) {
+          updatedStudent[pMap.comment] = "";
+          studentMissing = true;
+          return;
+        }
+
         let category: "excellent" | "good" | "fair" | "poor" = "good";
         
-        if (scoreStr && !isNaN(parseFloat(scoreStr)) && !isMidTerm) {
+        if (scoreStr !== "" && !isNaN(parseFloat(scoreStr)) && !isMidTerm) {
           const score = parseFloat(scoreStr);
           if (score >= 9) category = "excellent";
           else if (score >= 7) category = "good";
           else if (score >= 5) category = "fair";
           else category = "poor";
-        } else if (levelStr) {
+        } else if (levelStr !== "") {
           if (levelStr === 'T' || levelStr.includes('TỐT') || levelStr === 'HTX') category = "excellent";
           else if (levelStr === 'H' || levelStr.includes('HOÀN THÀNH')) category = (idx + randomOffset) % 2 === 0 ? "good" : "fair";
           else if (levelStr === 'C' || levelStr.includes('CHƯA')) category = "poor";
@@ -683,37 +698,21 @@ export default function SubjectCommentApp() {
         const variations = bank[category] || [];
         let comment = variations[(idx + randomOffset) % variations.length] || variations[0] || "";
         
-        if (addQualities) {
-          const qualCat = (category === "excellent" || category === "good") ? "good" : (category === "fair" ? "fair" : "poor");
-          
-          const cVariations = qualCat === "good" ? competenciesGood : (qualCat === "fair" ? competenciesFair : competenciesPoor);
-          const qVariations = qualCat === "good" ? qualitiesGood : (qualCat === "fair" ? qualitiesFair : qualitiesPoor);
-          
-          const comp = cVariations[(idx + randomOffset) % cVariations.length] || cVariations[0] || "";
-          const qual = qVariations[(idx + randomOffset) % qVariations.length] || qVariations[0] || "";
-          
-          comment += ` ${comp} ${qual}`;
-        }
-        
         updatedStudent[pMap.comment] = comment;
-        if (autoLevel && pMap.level && !isMidTerm && scoreStr) {
-          const scoreValue = parseFloat(scoreStr);
-          if (!isNaN(scoreValue)) {
-            updatedStudent[pMap.level] = scoreValue >= 7 ? 'T' : (scoreValue >= 5 ? 'H' : 'C');
-          }
-        }
       });
 
+      if (studentMissing) missingWarnCount++;
       return updatedStudent;
     });
 
     setStudentsData(newStudents);
     setIsProcessed(true);
-    showToast(
-      autoSelectedNotes.length > 0
-        ? `Đã tự chọn cột (${autoSelectedNotes.join(', ')}) và tạo nhận xét cho ${newStudents.length} học sinh!`
-        : `Đã tạo nhận xét cho ${newStudents.length} học sinh!`
-    );
+    const autoPrefix = autoSelectedNotes.length > 0 ? `Đã tự chọn cột (${autoSelectedNotes.join(', ')}) và ` : "Đã ";
+    if (missingWarnCount > 0) {
+      showToast(`${autoPrefix}tạo nhận xét (${newStudents.length} HS). Cảnh báo: ${missingWarnCount} HS chưa nhập đủ điểm/xếp loại!`, "error");
+    } else {
+      showToast(`${autoPrefix}tạo nhận xét cho ${newStudents.length} học sinh!`);
+    }
   };
 
   const exportExcel = () => {
@@ -784,6 +783,7 @@ export default function SubjectCommentApp() {
           if (filterEmptyComments) {
             return periodList.some(p => {
               const pMap = colMapping.periods[p];
+              if (getMissingPeriodFields(s, p).hasMissing) return false;
               return String(s[pMap.comment] ?? "").trim().length > 0;
             });
           }
@@ -793,8 +793,9 @@ export default function SubjectCommentApp() {
           const row = [idx + 1, s[colMapping.name]];
           periodList.forEach(p => {
             const pMap = colMapping.periods[p];
-            row.push(s[pMap.score] || "");
-            row.push(s[pMap.comment] || "");
+            const missingInfo = getMissingPeriodFields(s, p);
+            row.push(s[pMap.score] ?? "");
+            row.push(missingInfo.hasMissing ? "" : (s[pMap.comment] || ""));
           });
           return row;
         });
@@ -823,11 +824,12 @@ export default function SubjectCommentApp() {
         const name = String(s[colMapping.name] || "");
         if (!name || name.toLowerCase().includes('tổng')) return false;
         if (filterEmptyComments) {
+          if (getMissingPeriodFields(s, period).hasMissing) return false;
           return String(s[pMap.comment] ?? "").trim().length > 0;
         }
         return true;
       })
-      .map(s => `${s[colMapping.name]}:\t${s[pMap.comment]}`)
+      .map(s => `${s[colMapping.name]}:\t${getMissingPeriodFields(s, period).hasMissing ? "" : (s[pMap.comment] || "")}`)
       .join('\n');
     navigator.clipboard.writeText(text);
     showToast(`Đã copy nhận xét của ${period}!`);
@@ -887,19 +889,26 @@ export default function SubjectCommentApp() {
         const pMap = colMapping.periods[period];
         if (!pMap.comment) return;
 
-        let scoreStr = pMap.score ? String(s[pMap.score]).replace(',', '.') : "";
-        let levelStr = pMap.level ? String(s[pMap.level]).toUpperCase().trim() : "";
+        let scoreStr = pMap.score ? String(s[pMap.score] ?? "").trim().replace(',', '.') : "";
+        let levelStr = pMap.level ? String(s[pMap.level] ?? "").toUpperCase().trim() : "";
+
+        const missingScore = Boolean(pMap.score) && scoreStr === "";
+        const missingLevel = Boolean(pMap.level) && levelStr === "";
+        if (missingScore || missingLevel) {
+          updatedStudent[pMap.comment] = "";
+          return;
+        }
         
         const isMidTerm = period.startsWith("GK");
         let category: "excellent" | "good" | "fair" | "poor" = "good";
         
-        if (scoreStr && !isNaN(parseFloat(scoreStr)) && !isMidTerm) {
+        if (scoreStr !== "" && !isNaN(parseFloat(scoreStr)) && !isMidTerm) {
           const score = parseFloat(scoreStr);
           if (score >= 9) category = "excellent";
           else if (score >= 7) category = "good";
           else if (score >= 5) category = "fair";
           else category = "poor";
-        } else if (levelStr) {
+        } else if (levelStr !== "") {
           if (levelStr === 'T' || levelStr.includes('TỐT') || levelStr === 'HTX') category = "excellent";
           else if (levelStr === 'H' || levelStr.includes('HOÀN THÀNH')) category = Math.random() > 0.5 ? "good" : "fair";
           else if (levelStr === 'C' || levelStr.includes('CHƯA')) category = "poor";
@@ -908,13 +917,6 @@ export default function SubjectCommentApp() {
         }
 
         let comment = getRandom(bank[category] || []);
-        if (addQualities) {
-          const qualCat = (category === "excellent" || category === "good") ? "good" : (category === "fair" ? "fair" : "poor");
-          const comp = getRandom(qualCat === "good" ? competenciesGood : (qualCat === "fair" ? competenciesFair : competenciesPoor));
-          const qual = getRandom(qualCat === "good" ? qualitiesGood : (qualCat === "fair" ? qualitiesFair : qualitiesPoor));
-          comment += ` ${comp} ${qual}`;
-        }
-        
         updatedStudent[pMap.comment] = comment;
       });
 
@@ -924,6 +926,53 @@ export default function SubjectCommentApp() {
     setStudentsData(newStudents);
     showToast("Đã trộn ngẫu nhiên nhận xét!");
   };
+
+  const getMissingPeriodFields = useCallback((student: StudentData, period: "GK1" | "CK1" | "GK2" | "CK2") => {
+    const pMap = colMapping.periods[period];
+    const rawScore = pMap.score ? String(student[pMap.score] ?? "").trim() : "";
+    const rawLevel = pMap.level ? String(student[pMap.level] ?? "").trim() : "";
+    const missingScore = Boolean(pMap.score) && rawScore === "";
+    const missingLevel = Boolean(pMap.level) && rawLevel === "";
+    const scoreLabel = pMap.score || `KT ${period}`;
+    const levelLabel = pMap.level || `XL ${period}`;
+    return {
+      rawScore,
+      rawLevel,
+      missingScore,
+      missingLevel,
+      hasMissing: missingScore || missingLevel,
+      scoreLabel,
+      levelLabel,
+      labels: [
+        ...(missingScore ? [scoreLabel] : []),
+        ...(missingLevel ? [levelLabel] : [])
+      ]
+    };
+  }, [colMapping]);
+
+  const missingWarningSummary = useMemo(() => {
+    let studentCount = 0;
+    const fieldCounts: Record<string, number> = {};
+    const activePeriods = (["GK1", "CK1", "GK2", "CK2"] as const).filter(p => selectedPeriods.has(p));
+
+    studentsData.forEach(s => {
+      const name = String(s[colMapping.name] || "").trim();
+      if (!name || name.toLowerCase().includes('tổng')) return;
+      let studentHasMissing = false;
+      activePeriods.forEach(period => {
+        const info = getMissingPeriodFields(s, period);
+        if (info.hasMissing) {
+          studentHasMissing = true;
+          info.labels.forEach(label => {
+            fieldCounts[label] = (fieldCounts[label] || 0) + 1;
+          });
+        }
+      });
+      if (studentHasMissing) studentCount++;
+    });
+
+    return { studentCount, fieldCounts };
+  }, [studentsData, selectedPeriods, colMapping.name, getMissingPeriodFields]);
 
   const openEditModal = (student: StudentData) => {
     setEditingStudent(JSON.parse(JSON.stringify(student)));
@@ -1161,17 +1210,6 @@ export default function SubjectCommentApp() {
                     />
                     <span className="text-xs text-gray-600 font-medium group-hover:text-blue-600 transition-colors cursor-help" title="Áp dụng cho CK1, CK2: >=7: T, >=5: H, <5: C">Tự điền cột Mức (T, H, C) từ Điểm số</span>
                   </label>
-                  <label className="flex items-center gap-2 cursor-pointer group">
-                    <input 
-                      type="checkbox" 
-                      className="w-4 h-4 rounded text-purple-600 border-gray-300 focus:ring-purple-500"
-                      checked={addQualities}
-                      onChange={e => setAddQualities(e.target.checked)}
-                    />
-                    <div className="flex flex-col">
-                      <span className="text-xs text-gray-600 font-medium group-hover:text-purple-600 transition-colors">Ghép Năng lực & Phẩm chất</span>
-                    </div>
-                  </label>
                 </div>
               </div>
 
@@ -1368,6 +1406,15 @@ export default function SubjectCommentApp() {
                   <span className="bg-blue-100 text-blue-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-blue-200">
                     {studentsData.length} HS
                   </span>
+                  {missingWarningSummary.studentCount > 0 && (
+                    <span
+                      className="bg-amber-100 text-amber-800 text-[10px] font-bold px-2.5 py-0.5 rounded-full border border-amber-300 flex items-center gap-1"
+                      title={Object.entries(missingWarningSummary.fieldCounts).map(([k, v]) => `Chưa nhập ${k}: ${v} HS`).join(' | ')}
+                    >
+                      <AlertTriangle size={11} />
+                      {missingWarningSummary.studentCount} HS chưa nhập {Object.keys(missingWarningSummary.fieldCounts).join(' / ')}
+                    </span>
+                  )}
                   <label className="flex items-center gap-2 cursor-pointer ml-4 group">
                     <input 
                       type="checkbox" 
@@ -1454,6 +1501,7 @@ export default function SubjectCommentApp() {
                       if (filterEmptyComments) {
                         const hasAnyComment = Array.from(selectedPeriods).some(period => {
                           const pMap = colMapping.periods[period];
+                          if (getMissingPeriodFields(s, period).hasMissing) return false;
                           return String(s[pMap.comment] ?? "").trim().length > 0;
                         });
                         if (!hasAnyComment) return null;
@@ -1485,43 +1533,67 @@ export default function SubjectCommentApp() {
                           </td>
                           {((["GK1", "CK1", "GK2", "CK2"] as const).filter(p => selectedPeriods.has(p))).map(period => {
                             const pMap = colMapping.periods[period];
-                            const level = s[pMap.level];
+                            const missingInfo = getMissingPeriodFields(s, period);
+                            const level = missingInfo.rawLevel;
                             const levelColor = level === 'T' ? 'bg-green-100 text-green-700 border-green-200' : (level === 'H' ? 'bg-yellow-100 text-yellow-700 border-yellow-200' : (level === 'C' ? 'bg-red-100 text-red-700 border-red-200' : 'bg-gray-100 text-gray-500 border-gray-200'));
 
                             return (
-                              <td key={period} className="px-4 py-4">
+                              <td key={period} className={cn("px-4 py-4", missingInfo.hasMissing && "bg-amber-50/40")}>
                                 <div className="flex flex-col gap-2 relative group">
                                   <div className="flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
                                       <span className="text-[10px] font-black text-gray-400">{period}:</span>
-                                      {s[pMap.score] && <span className="text-[10px] font-bold text-blue-600">Đ: {s[pMap.score]}</span>}
-                                      {level && <span className={cn("px-1.5 py-0.5 rounded text-[9px] font-bold border", levelColor)}>{level}</span>}
+                                      {missingInfo.rawScore !== "" && <span className="text-[10px] font-bold text-blue-600">Đ: {missingInfo.rawScore}</span>}
+                                      {level !== "" && <span className={cn("px-1.5 py-0.5 rounded text-[9px] font-bold border", levelColor)}>{level}</span>}
+                                      {missingInfo.missingScore && (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300" title={`Chưa nhập ${missingInfo.scoreLabel}`}>
+                                          <AlertTriangle size={10} />
+                                          Chưa nhập {missingInfo.scoreLabel}
+                                        </span>
+                                      )}
+                                      {missingInfo.missingLevel && (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-red-100 text-red-700 border border-red-200" title={`Chưa nhập ${missingInfo.levelLabel}`}>
+                                          <AlertTriangle size={10} />
+                                          Chưa nhập {missingInfo.levelLabel}
+                                        </span>
+                                      )}
                                     </div>
-                                    <button 
-                                      onClick={() => {
+                                    {!missingInfo.hasMissing && (
+                                      <button 
+                                        onClick={() => {
+                                          const newS = [...studentsData];
+                                          newS[idx] = {...newS[idx], [pMap.comment]: ""};
+                                          setStudentsData(newS);
+                                        }}
+                                        className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-all p-0.5"
+                                        title={`Xóa nhận xét ${period}`}
+                                      >
+                                        <RotateCcw size={12} />
+                                      </button>
+                                    )}
+                                  </div>
+                                  {missingInfo.hasMissing ? (
+                                    <div className="w-full h-16 border border-dashed border-amber-300 bg-amber-50/60 rounded-lg p-2 flex items-center justify-center text-center">
+                                      <span className="text-[11px] font-medium text-amber-800 flex items-center gap-1.5">
+                                        <AlertTriangle size={13} className="flex-shrink-0 text-amber-600" />
+                                        Chưa nhập {missingInfo.labels.join(', ')} — Không hiển thị nhận xét.
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <textarea
+                                      value={s[pMap.comment] || ""}
+                                      onChange={(e) => {
                                         const newS = [...studentsData];
-                                        newS[idx] = {...newS[idx], [pMap.comment]: ""};
+                                        newS[idx] = {...newS[idx], [pMap.comment]: e.target.value};
                                         setStudentsData(newS);
                                       }}
-                                      className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-all p-0.5"
-                                      title={`Xóa nhận xét ${period}`}
-                                    >
-                                      <RotateCcw size={12} />
-                                    </button>
-                                  </div>
-                                  <textarea
-                                    value={s[pMap.comment] || ""}
-                                    onChange={(e) => {
-                                      const newS = [...studentsData];
-                                      newS[idx] = {...newS[idx], [pMap.comment]: e.target.value};
-                                      setStudentsData(newS);
-                                    }}
-                                    placeholder={`Nhận xét ${period}...`}
-                                    className={cn(
-                                      "w-full bg-white border border-gray-100 rounded-lg p-2 text-[11px] outline-none transition-all focus:ring-1 focus:ring-blue-400 focus:border-blue-400 h-16 resize-none",
-                                      !s[pMap.comment] && "text-gray-400 italic"
-                                    )}
-                                  />
+                                      placeholder={`Nhận xét ${period}...`}
+                                      className={cn(
+                                        "w-full border rounded-lg p-2 text-[11px] outline-none transition-all focus:ring-1 h-16 resize-none bg-white border-gray-100 focus:ring-blue-400 focus:border-blue-400",
+                                        !s[pMap.comment] && "text-gray-400 italic"
+                                      )}
+                                    />
+                                  )}
                                 </div>
                               </td>
                             );
@@ -1637,30 +1709,55 @@ export default function SubjectCommentApp() {
                   {(["GK1", "CK1", "GK2", "CK2"] as const).map(period => {
                     const pMap = colMapping.periods[period];
                     if (!pMap.comment || !selectedPeriods.has(period)) return null;
+                    const missingInfo = getMissingPeriodFields(editingStudent, period);
                     
                     return (
-                      <div key={period} className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm flex flex-col gap-3">
-                        <div className="flex items-center justify-between font-bold">
+                      <div key={period} className={cn(
+                        "bg-white p-5 rounded-2xl border shadow-sm flex flex-col gap-3",
+                        missingInfo.hasMissing ? "border-amber-300" : "border-gray-100"
+                      )}>
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
                           <span className="text-xs text-gray-400 uppercase tracking-wider flex items-center gap-2">
                             <div className="w-2 h-2 rounded-full bg-blue-500" />
                             Kỳ học: {period}
                           </span>
-                          <div className="flex items-center gap-3 text-[10px]">
-                            {editingStudent[pMap.score] && <span className="bg-blue-50 text-blue-600 px-2 py-0.5 rounded-full border border-blue-100">Điểm: {editingStudent[pMap.score]}</span>}
-                            {editingStudent[pMap.level] && <span className="bg-purple-50 text-purple-600 px-2 py-0.5 rounded-full border border-purple-100">Mức: {editingStudent[pMap.level]}</span>}
+                          <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                            {missingInfo.rawScore !== "" && <span className="bg-blue-50 text-blue-600 px-2 py-0.5 rounded-full border border-blue-100">Điểm: {missingInfo.rawScore}</span>}
+                            {missingInfo.rawLevel !== "" && <span className="bg-purple-50 text-purple-600 px-2 py-0.5 rounded-full border border-purple-100">Mức: {missingInfo.rawLevel}</span>}
+                            {missingInfo.missingScore && (
+                              <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full border border-amber-300">
+                                <AlertTriangle size={10} />
+                                Chưa nhập {missingInfo.scoreLabel}
+                              </span>
+                            )}
+                            {missingInfo.missingLevel && (
+                              <span className="inline-flex items-center gap-1 bg-red-100 text-red-700 px-2 py-0.5 rounded-full border border-red-200">
+                                <AlertTriangle size={10} />
+                                Chưa nhập {missingInfo.levelLabel}
+                              </span>
+                            )}
                           </div>
                         </div>
-                        <textarea
-                          value={editingStudent[pMap.comment] || ""}
-                          onChange={(e) => {
-                            setEditingStudent({
-                              ...editingStudent,
-                              [pMap.comment]: e.target.value
-                            });
-                          }}
-                          className="w-full h-32 p-4 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all resize-none"
-                          placeholder={`Nhập nhận xét cho ${period}...`}
-                        />
+                        {missingInfo.hasMissing ? (
+                          <div className="w-full h-32 p-4 border border-dashed border-amber-300 bg-amber-50/60 rounded-xl flex items-center justify-center text-center">
+                            <span className="text-sm font-medium text-amber-800 flex items-center gap-2">
+                              <AlertTriangle size={16} className="flex-shrink-0 text-amber-600" />
+                              Chưa nhập {missingInfo.labels.join(', ')} — Không hiển thị nhận xét.
+                            </span>
+                          </div>
+                        ) : (
+                          <textarea
+                            value={editingStudent[pMap.comment] || ""}
+                            onChange={(e) => {
+                              setEditingStudent({
+                                ...editingStudent,
+                                [pMap.comment]: e.target.value
+                              });
+                            }}
+                            className="w-full h-32 p-4 border rounded-xl text-sm focus:ring-2 outline-none transition-all resize-none bg-gray-50 border-gray-200 focus:ring-blue-500/20 focus:border-blue-500"
+                            placeholder={`Nhập nhận xét cho ${period}...`}
+                          />
+                        )}
                       </div>
                     );
                   })}
