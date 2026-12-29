@@ -29,7 +29,13 @@ import {
 } from 'lucide-react';
 import {cn} from '@/src/lib/utils';
 import {
-  ALL_SUBJECTS_BANK
+  ALL_SUBJECTS_BANK,
+  competenciesGood,
+  competenciesFair,
+  competenciesPoor,
+  qualitiesGood,
+  qualitiesFair,
+  qualitiesPoor
 } from './constants';
 
 interface StudentData {
@@ -70,6 +76,7 @@ export default function SubjectCommentApp() {
     }
   });
   const [autoLevel, setAutoLevel] = useState(true);
+  const [addQualities, setAddQualities] = useState(false);
 
   // UI State
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error'} | null>(null);
@@ -462,7 +469,9 @@ export default function SubjectCommentApp() {
       if (periodInName) lastDetectedPeriod = periodInName;
 
       // 2. Global Fields
-      const nScore = getScore(clean, ['ho va ten', 'ho ten', 'ten hoc sinh', 'hoten', 'ho & ten', 'ten']);
+      const fullNameScore = getScore(clean, ['ho va ten', 'ho ten', 'ho & ten', 'ten hoc sinh', 'ho ten hs', 'ten hs', 'hoten'], 10);
+      const partNameScore = getScore(clean, ['ho dem', 'ho lot', 'ho', 'ten'], 0);
+      const nScore = Math.max(fullNameScore, partNameScore);
       if (nScore > scores.name.val) scores.name = { col, val: nScore };
 
       const iScore = getScore(clean, ['ma hoc sinh', 'ma so', 'mshs', 'id', 'ma hs', 'ma dinh danh', 'so hieu', 'stt', 'so thu tu']);
@@ -698,6 +707,18 @@ export default function SubjectCommentApp() {
         const variations = bank[category] || [];
         let comment = variations[(idx + randomOffset) % variations.length] || variations[0] || "";
         
+        if (addQualities) {
+          const qualCat = (category === "excellent" || category === "good") ? "good" : (category === "fair" ? "fair" : "poor");
+          
+          const cVariations = qualCat === "good" ? competenciesGood : (qualCat === "fair" ? competenciesFair : competenciesPoor);
+          const qVariations = qualCat === "good" ? qualitiesGood : (qualCat === "fair" ? qualitiesFair : qualitiesPoor);
+          
+          const comp = cVariations[(idx + randomOffset) % cVariations.length] || cVariations[0] || "";
+          const qual = qVariations[(idx + randomOffset) % qVariations.length] || qVariations[0] || "";
+          
+          comment += ` ${comp} ${qual}`;
+        }
+        
         updatedStudent[pMap.comment] = comment;
       });
 
@@ -770,7 +791,9 @@ export default function SubjectCommentApp() {
 
     const executeExport = () => {
       const periodList = Array.from(selectedPeriods);
-      const exportHeaders = ["STT", "Họ và Tên"];
+      const exportHeaders = studentNameCols.secondCol
+        ? ["STT", studentNameCols.mainLabel, studentNameCols.secondLabel]
+        : ["STT", studentNameCols.mainLabel];
       periodList.forEach(p => {
         exportHeaders.push(`${p} - Điểm`);
         exportHeaders.push(`${p} - Nhận xét`);
@@ -778,7 +801,7 @@ export default function SubjectCommentApp() {
 
       const exportRows = studentsData
         .filter(s => {
-          const name = String(s[colMapping.name] || "");
+          const name = getStudentDisplayName(s);
           if (!name || name.toLowerCase().includes('tổng')) return false;
           if (filterEmptyComments) {
             return periodList.some(p => {
@@ -790,7 +813,9 @@ export default function SubjectCommentApp() {
           return true;
         })
         .map((s, idx) => {
-          const row = [idx + 1, s[colMapping.name]];
+          const row = studentNameCols.secondCol
+            ? [idx + 1, s[studentNameCols.mainCol] ?? "", s[studentNameCols.secondCol] ?? ""]
+            : [idx + 1, getStudentDisplayName(s)];
           periodList.forEach(p => {
             const pMap = colMapping.periods[p];
             const missingInfo = getMissingPeriodFields(s, p);
@@ -821,7 +846,7 @@ export default function SubjectCommentApp() {
     
     const text = studentsData
       .filter(s => {
-        const name = String(s[colMapping.name] || "");
+        const name = getStudentDisplayName(s);
         if (!name || name.toLowerCase().includes('tổng')) return false;
         if (filterEmptyComments) {
           if (getMissingPeriodFields(s, period).hasMissing) return false;
@@ -829,7 +854,7 @@ export default function SubjectCommentApp() {
         }
         return true;
       })
-      .map(s => `${s[colMapping.name]}:\t${getMissingPeriodFields(s, period).hasMissing ? "" : (s[pMap.comment] || "")}`)
+      .map(s => `${getStudentDisplayName(s)}:\t${getMissingPeriodFields(s, period).hasMissing ? "" : (s[pMap.comment] || "")}`)
       .join('\n');
     navigator.clipboard.writeText(text);
     showToast(`Đã copy nhận xét của ${period}!`);
@@ -843,7 +868,8 @@ export default function SubjectCommentApp() {
   };
 
   const deleteStudent = (rowIndex: number) => {
-    const name = studentsData.find(s => s._rowIndex === rowIndex)?.[colMapping.name] || "Học sinh";
+    const target = studentsData.find(s => s._rowIndex === rowIndex);
+    const name = target ? (getStudentDisplayName(target) || "Học sinh") : "Học sinh";
     if (window.confirm(`Xóa học sinh "${name}" khỏi danh sách?`)) {
       setStudentsData(prev => prev.filter(s => s._rowIndex !== rowIndex));
       showToast(`Đã xóa ${name} khỏi danh sách`);
@@ -917,6 +943,12 @@ export default function SubjectCommentApp() {
         }
 
         let comment = getRandom(bank[category] || []);
+        if (addQualities) {
+          const qualCat = (category === "excellent" || category === "good") ? "good" : (category === "fair" ? "fair" : "poor");
+          const comp = getRandom(qualCat === "good" ? competenciesGood : (qualCat === "fair" ? competenciesFair : competenciesPoor));
+          const qual = getRandom(qualCat === "good" ? qualitiesGood : (qualCat === "fair" ? qualitiesFair : qualitiesPoor));
+          comment += ` ${comp} ${qual}`;
+        }
         updatedStudent[pMap.comment] = comment;
       });
 
@@ -926,6 +958,98 @@ export default function SubjectCommentApp() {
     setStudentsData(newStudents);
     showToast("Đã trộn ngẫu nhiên nhận xét!");
   };
+
+  const studentNameCols = useMemo(() => {
+    if (!headers.length) return { mainCol: colMapping.name, mainLabel: 'Họ và Tên', secondCol: '', secondLabel: '' };
+    const normalizedHeaders = headers.map(col =>
+      removeAccents(col.toLowerCase()).replace(/[-_/.,:()]+/g, ' ').replace(/\s+/g, ' ').trim()
+    );
+    const isPlaceholderCol = (col: string) => /^Column_\d+$/.test(col);
+    const hasRowValues = (col: string) => {
+      if (!studentsData.length) return false;
+      let nonEmpty = 0;
+      for (let i = 0; i < Math.min(studentsData.length, 30); i++) {
+        const val = String(studentsData[i][col] ?? "").trim();
+        if (val !== "") nonEmpty++;
+      }
+      return nonEmpty > 0;
+    };
+    const looksLikeNamePart = (col: string) => {
+      let checked = 0;
+      let textCount = 0;
+      for (let i = 0; i < Math.min(studentsData.length, 20); i++) {
+        const val = String(studentsData[i][col] ?? "").trim();
+        if (!val) continue;
+        checked++;
+        if (/^[\d.,/\-\s]+$/.test(val)) continue;
+        if (/^[A-Za-z]{1,2}$/.test(val)) continue;
+        if (val.split(/\s+/).length > 3) continue;
+        if (/^[\p{L}\s'-]+$/u.test(val)) textCount++;
+      }
+      return checked > 0 && textCount / checked >= 0.7;
+    };
+
+    const fullNameIdx = normalizedHeaders.findIndex(n =>
+      /(^| )(ho va ten|ho ten|ho & ten|ten hoc sinh|ho ten hs|ten hs|hoten)( |$)/.test(n)
+    );
+    const lastNameIdx = normalizedHeaders.findIndex(n =>
+      /(^| )(ho dem|ho lot|ho)( |$)/.test(n) && !/(ten|hoc|lop|sinh|id|ma|stt)/.test(n)
+    );
+    const firstNameIdx = normalizedHeaders.findIndex((n, idx) =>
+      idx !== fullNameIdx &&
+      idx !== lastNameIdx &&
+      (n === 'ten' || n === 'ten rieng' || n === 'ten goi')
+    );
+
+    let mainIdx = -1;
+    let secondIdx = -1;
+    let secondLabel = '';
+
+    if (lastNameIdx !== -1 && firstNameIdx !== -1) {
+      mainIdx = lastNameIdx;
+      secondIdx = firstNameIdx;
+      secondLabel = headers[firstNameIdx];
+    } else if (fullNameIdx !== -1 && firstNameIdx !== -1) {
+      mainIdx = fullNameIdx;
+      secondIdx = firstNameIdx;
+      secondLabel = headers[firstNameIdx];
+    } else {
+      mainIdx = fullNameIdx !== -1 ? fullNameIdx : (colMapping.name ? headers.indexOf(colMapping.name) : -1);
+      if (mainIdx === -1 && lastNameIdx !== -1) mainIdx = lastNameIdx;
+      if (mainIdx === -1 && firstNameIdx !== -1) mainIdx = firstNameIdx;
+
+      // Detect merged VnEdu "Họ và tên" spanning 2 columns (e.g. C:D where D holds first name)
+      if (mainIdx !== -1 && mainIdx + 1 < headers.length) {
+        const nextCol = headers[mainIdx + 1];
+        if (isPlaceholderCol(nextCol) && hasRowValues(nextCol) && looksLikeNamePart(nextCol)) {
+          const ws = workbook && sheetName ? workbook.Sheets[sheetName] : null;
+          const merges = (ws && ws['!merges']) || [];
+          const isMergedWithMain = merges.some(
+            (m: XLSX.Range) => m.s.r <= headerRowIndex && m.e.r >= headerRowIndex && m.s.c === mainIdx && m.e.c >= mainIdx + 1
+          );
+          if (isMergedWithMain || looksLikeNamePart(nextCol)) {
+            secondIdx = mainIdx + 1;
+            secondLabel = 'Tên';
+          }
+        }
+      }
+    }
+
+    const mainCol = mainIdx !== -1 ? headers[mainIdx] : colMapping.name;
+    const mainLabel = mainCol && !isPlaceholderCol(mainCol) ? mainCol : 'Họ và Tên';
+    const secondCol = secondIdx !== -1 ? headers[secondIdx] : '';
+
+    return { mainCol, mainLabel, secondCol, secondLabel };
+  }, [headers, colMapping.name, studentsData, workbook, sheetName, headerRowIndex]);
+
+  const getStudentDisplayName = useCallback((student: StudentData) => {
+    const part1 = studentNameCols.mainCol ? String(student[studentNameCols.mainCol] ?? "").trim() : "";
+    const part2 = studentNameCols.secondCol ? String(student[studentNameCols.secondCol] ?? "").trim() : "";
+    if (part1 && part2 && part1 !== part2 && !part1.endsWith(part2)) {
+      return `${part1} ${part2}`;
+    }
+    return part1 || part2;
+  }, [studentNameCols]);
 
   const getMissingPeriodFields = useCallback((student: StudentData, period: "GK1" | "CK1" | "GK2" | "CK2") => {
     const pMap = colMapping.periods[period];
@@ -956,7 +1080,7 @@ export default function SubjectCommentApp() {
     const activePeriods = (["GK1", "CK1", "GK2", "CK2"] as const).filter(p => selectedPeriods.has(p));
 
     studentsData.forEach(s => {
-      const name = String(s[colMapping.name] || "").trim();
+      const name = getStudentDisplayName(s);
       if (!name || name.toLowerCase().includes('tổng')) return;
       let studentHasMissing = false;
       activePeriods.forEach(period => {
@@ -972,7 +1096,7 @@ export default function SubjectCommentApp() {
     });
 
     return { studentCount, fieldCounts };
-  }, [studentsData, selectedPeriods, colMapping.name, getMissingPeriodFields]);
+  }, [studentsData, selectedPeriods, getStudentDisplayName, getMissingPeriodFields]);
 
   const openEditModal = (student: StudentData) => {
     setEditingStudent(JSON.parse(JSON.stringify(student)));
@@ -985,7 +1109,7 @@ export default function SubjectCommentApp() {
     if (idx !== -1) {
       newStudents[idx] = editingStudent;
       setStudentsData(newStudents);
-      showToast(`Đã cập nhật nhận xét cho ${editingStudent[colMapping.name]}`);
+      showToast(`Đã cập nhật nhận xét cho ${getStudentDisplayName(editingStudent)}`);
     }
     setEditingStudent(null);
   };
@@ -1209,6 +1333,17 @@ export default function SubjectCommentApp() {
                       className="w-4 h-4 rounded text-blue-600 border-gray-300 focus:ring-blue-500"
                     />
                     <span className="text-xs text-gray-600 font-medium group-hover:text-blue-600 transition-colors cursor-help" title="Áp dụng cho CK1, CK2: >=7: T, >=5: H, <5: C">Tự điền cột Mức (T, H, C) từ Điểm số</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer group">
+                    <input 
+                      type="checkbox" 
+                      className="w-4 h-4 rounded text-purple-600 border-gray-300 focus:ring-purple-500"
+                      checked={addQualities}
+                      onChange={e => setAddQualities(e.target.checked)}
+                    />
+                    <div className="flex flex-col">
+                      <span className="text-xs text-gray-600 font-medium group-hover:text-purple-600 transition-colors">Ghép Năng lực & Phẩm chất</span>
+                    </div>
                   </label>
                 </div>
               </div>
@@ -1484,7 +1619,10 @@ export default function SubjectCommentApp() {
                   <thead className="bg-gray-50/80 backdrop-blur sticky top-0 z-10">
                     <tr>
                       <th className="px-6 py-4 border-b border-gray-100 font-bold text-gray-400 text-[10px] uppercase tracking-wider w-12 text-center">STT</th>
-                      <th className="px-6 py-4 border-b border-gray-100 font-bold text-gray-400 text-[10px] uppercase tracking-wider w-40">Họ và Tên</th>
+                      <th className="px-4 py-4 border-b border-gray-100 font-bold text-gray-400 text-[10px] uppercase tracking-wider min-w-[160px] whitespace-nowrap">{studentNameCols.mainLabel}</th>
+                      {studentNameCols.secondCol && (
+                        <th className="px-4 py-4 border-b border-gray-100 font-bold text-gray-400 text-[10px] uppercase tracking-wider min-w-[110px] whitespace-nowrap">{studentNameCols.secondLabel}</th>
+                      )}
                       {((["GK1", "CK1", "GK2", "CK2"] as const).filter(p => selectedPeriods.has(p))).map(period => (
                         <th key={period} className="px-4 py-4 border-b border-gray-100 font-bold text-gray-400 text-[10px] uppercase tracking-wider min-w-[200px]">
                           Nhận xét {period}
@@ -1494,8 +1632,10 @@ export default function SubjectCommentApp() {
                   </thead>
                   <tbody className="divide-y divide-gray-50">
                     {studentsData.map((s, idx) => {
-                      const name = s[colMapping.name] || "";
-                      if (String(name).toLowerCase().includes('tổng')) return null;
+                      const mainName = studentNameCols.mainCol ? String(s[studentNameCols.mainCol] ?? "").trim() : "";
+                      const secondName = studentNameCols.secondCol ? String(s[studentNameCols.secondCol] ?? "").trim() : "";
+                      const fullName = getStudentDisplayName(s);
+                      if (fullName.toLowerCase().includes('tổng')) return null;
                       
                       // Skip if filtering empty and no comments in ANY selected period
                       if (filterEmptyComments) {
@@ -1510,18 +1650,21 @@ export default function SubjectCommentApp() {
                       return (
                         <tr key={idx} className="hover:bg-blue-50/30 transition-colors group">
                           <td className="px-6 py-4 text-gray-400 font-medium text-center">{idx + 1}</td>
-                          <td className="px-6 py-4 font-semibold text-gray-700 group/name">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span className="truncate">{name}</span>
-                                <button 
-                                  onClick={() => openEditModal(s)}
-                                  className="p-1 text-blue-600 hover:bg-blue-50 rounded transition-all opacity-0 group-hover/name:opacity-100"
-                                  title="Chỉnh sửa chi tiết"
-                                >
-                                  <Pencil size={14} />
-                                </button>
-                              </div>
+                          <td className="px-4 py-4 font-semibold text-gray-700 group/name whitespace-nowrap">
+                            {studentNameCols.secondCol ? (
+                              <span>{mainName || "—"}</span>
+                            ) : (
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span>{mainName || "—"}</span>
+                                  <button 
+                                    onClick={() => openEditModal(s)}
+                                    className="p-1 text-blue-600 hover:bg-blue-50 rounded transition-all opacity-0 group-hover/name:opacity-100"
+                                    title="Chỉnh sửa chi tiết"
+                                  >
+                                    <Pencil size={14} />
+                                  </button>
+                                </div>
                                 <button 
                                   onClick={() => deleteStudent(s._rowIndex)}
                                   className="opacity-0 group-hover/name:opacity-100 text-gray-300 hover:text-red-500 transition-all p-1"
@@ -1529,8 +1672,32 @@ export default function SubjectCommentApp() {
                                 >
                                   <Trash2 size={14} />
                                 </button>
-                            </div>
+                              </div>
+                            )}
                           </td>
+                          {studentNameCols.secondCol && (
+                            <td className="px-4 py-4 font-semibold text-gray-700 group/name whitespace-nowrap">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span>{secondName || "—"}</span>
+                                  <button 
+                                    onClick={() => openEditModal(s)}
+                                    className="p-1 text-blue-600 hover:bg-blue-50 rounded transition-all opacity-0 group-hover/name:opacity-100"
+                                    title="Chỉnh sửa chi tiết"
+                                  >
+                                    <Pencil size={14} />
+                                  </button>
+                                </div>
+                                <button 
+                                  onClick={() => deleteStudent(s._rowIndex)}
+                                  className="opacity-0 group-hover/name:opacity-100 text-gray-300 hover:text-red-500 transition-all p-1"
+                                  title="Xóa học sinh này khỏi danh sách"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            </td>
+                          )}
                           {((["GK1", "CK1", "GK2", "CK2"] as const).filter(p => selectedPeriods.has(p))).map(period => {
                             const pMap = colMapping.periods[period];
                             const missingInfo = getMissingPeriodFields(s, period);
@@ -1695,7 +1862,7 @@ export default function SubjectCommentApp() {
                     <Pencil size={20} />
                   </div>
                   <div>
-                    <h3 className="font-bold text-lg leading-none">{editingStudent[colMapping.name]}</h3>
+                    <h3 className="font-bold text-lg leading-none">{getStudentDisplayName(editingStudent)}</h3>
                     <p className="text-blue-100 text-[10px] uppercase font-bold tracking-widest mt-1">Chỉnh sửa nhận xét môn {subject}</p>
                   </div>
                 </div>
