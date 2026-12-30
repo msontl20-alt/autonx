@@ -1471,13 +1471,6 @@ export default function SubjectCommentApp() {
                 <div className="bg-gradient-to-br from-indigo-500 to-indigo-600 text-white w-10 h-10 rounded-2xl flex items-center justify-center font-black shadow-lg shadow-indigo-200">2</div>
                 <h2 className="font-bold text-lg text-gray-800 tracking-tight">Cấu hình & Tùy chọn</h2>
               </div>
-              <button 
-                onClick={processComments}
-                className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-8 py-3.5 rounded-[1.25rem] font-bold flex items-center justify-center gap-3 transition-all shadow-xl shadow-blue-200 active:scale-95 group"
-              >
-                <Wand2 size={20} className="group-hover:rotate-12 transition-transform" />
-                Tạo nhận xét tự động
-              </button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1811,7 +1804,14 @@ export default function SubjectCommentApp() {
                     <span className="text-xs text-gray-500 group-hover:text-gray-700 transition-colors">Ẩn HS chưa có NX</span>
                   </label>
                 </div>
-                <div className="flex items-center gap-2 w-full sm:w-auto">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <button 
+                    onClick={processComments}
+                    className="flex-1 sm:flex-initial bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-5 py-2 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-blue-200 active:scale-95 group whitespace-nowrap"
+                  >
+                    <Wand2 size={16} className="group-hover:rotate-12 transition-transform" />
+                    Tạo nhận xét tự động
+                  </button>
                   <div className="flex items-center bg-white border border-red-100 rounded-xl overflow-hidden shadow-sm">
                     <button 
                       onClick={clearAllComments}
