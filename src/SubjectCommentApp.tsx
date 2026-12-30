@@ -78,7 +78,7 @@ export default function SubjectCommentApp() {
   const [isProcessed, setIsProcessed] = useState(false);
   const [selectedPeriods, setSelectedPeriods] = useState<Set<"GK1" | "CK1" | "GK2" | "CK2">>(new Set(["CK1"]));
   const [filterEmptyComments, setFilterEmptyComments] = useState(false);
-  const [showConfirm, setShowConfirm] = useState<{type: 'all' | 'comments', action: () => void} | null>(null);
+  const [showConfirm, setShowConfirm] = useState<{type: 'all', action: () => void} | null>(null);
   const [editingStudent, setEditingStudent] = useState<StudentData | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -101,7 +101,6 @@ export default function SubjectCommentApp() {
   });
   const [autoLevel, setAutoLevel] = useState(true);
   const [addQualities, setAddQualities] = useState(false);
-  const [manualFirstNameCol, setManualFirstNameCol] = useState("");
 
   // Editable Comment Bank State
   const [subjectBank, setSubjectBank] = useState<SubjectBankType>(() => {
@@ -324,7 +323,6 @@ export default function SubjectCommentApp() {
 
           const h = buildUniqueHeaders(aoa, hIdx, ws);
           setHeaders(h);
-          setManualFirstNameCol("");
           setProcessProgress(95);
 
           const cleanFileName = removeAccents(file.name.toLowerCase());
@@ -649,7 +647,6 @@ export default function SubjectCommentApp() {
   };
 
   const clearMappings = () => {
-    setManualFirstNameCol("");
     setColMapping({
       name: "",
       studentId: "",
@@ -906,59 +903,6 @@ export default function SubjectCommentApp() {
     setShowConfirm({type: 'all', action: executeExport});
   };
 
-  const exportCommentsOnly = () => {
-    if (!studentsData.length || selectedPeriods.size === 0) return;
-
-    const executeExport = () => {
-      const periodList = Array.from(selectedPeriods);
-      const exportHeaders = studentNameCols.secondCol
-        ? ["STT", studentNameCols.mainLabel, studentNameCols.secondLabel]
-        : ["STT", studentNameCols.mainLabel];
-      periodList.forEach(p => {
-        exportHeaders.push(`${p} - Điểm`);
-        exportHeaders.push(`${p} - Nhận xét`);
-      });
-
-      const exportRows = studentsData
-        .filter(s => {
-          const name = getStudentDisplayName(s);
-          if (!name || name.toLowerCase().includes('tổng')) return false;
-          if (filterEmptyComments) {
-            return periodList.some(p => {
-              const pMap = colMapping.periods[p];
-              if (getMissingPeriodFields(s, p).hasMissing) return false;
-              return String(s[pMap.comment] ?? "").trim().length > 0;
-            });
-          }
-          return true;
-        })
-        .map((s, idx) => {
-          const row = studentNameCols.secondCol
-            ? [idx + 1, s[studentNameCols.mainCol] ?? "", s[studentNameCols.secondCol] ?? ""]
-            : [idx + 1, getStudentDisplayName(s)];
-          periodList.forEach(p => {
-            const pMap = colMapping.periods[p];
-            const missingInfo = getMissingPeriodFields(s, p);
-            row.push(s[pMap.score] ?? "");
-            row.push(missingInfo.hasMissing ? "" : (s[pMap.comment] || ""));
-          });
-          return row;
-        });
-      
-      const aoa = [exportHeaders, ...exportRows];
-      const ws = XLSX.utils.aoa_to_sheet(aoa);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Nhận xét");
-      
-      const fileName = `Danh sách nhận xét tổng hợp - ${subject}.xlsx`;
-      XLSX.writeFile(wb, fileName);
-      showToast("Đã xuất danh sách nhận xét riêng!");
-      setShowConfirm(null);
-    };
-
-    setShowConfirm({type: 'comments', action: executeExport});
-  };
-
   const copyAll = () => {
     if (selectedPeriods.size === 0) return;
     const period = Array.from(selectedPeriods)[0]; // Copy for the first selected period
@@ -1084,7 +1028,8 @@ export default function SubjectCommentApp() {
     const normalizedHeaders = headers.map(col =>
       removeAccents(col.toLowerCase()).replace(/[-_/.,:()]+/g, ' ').replace(/\s+/g, ' ').trim()
     );
-    const isPlaceholderCol = (col: string) => /^Column_\d+$/.test(col);
+    const isPlaceholderCol = (col: string) =>
+      col.trim() === '' || /(^| - )Column_\d+( \(\d+\))?$/.test(col.trim());
     const hasRowValues = (col: string) => {
       if (!studentsData.length) return false;
       let nonEmpty = 0;
@@ -1097,12 +1042,13 @@ export default function SubjectCommentApp() {
     const looksLikeNamePart = (col: string, minWords = 1, maxWords = 4) => {
       let checked = 0;
       let textCount = 0;
-      for (let i = 0; i < Math.min(studentsData.length, 25); i++) {
+      for (let i = 0; i < Math.min(studentsData.length, 30); i++) {
         const val = String(studentsData[i][col] ?? "").trim();
         if (!val) continue;
         checked++;
+        // Reject pure numbers, dates, and single-letter/grade codes (T, H, C, HTT, CHT...)
         if (/^[\d.,/\-\s]+$/.test(val)) continue;
-        if (/^[A-Za-z]{1,2}$/.test(val)) continue;
+        if (/^(?:[THCDĐ]|HTT|CHT|HT|KĐ|Đ)$/i.test(val)) continue;
         const words = val.split(/\s+/).length;
         if (words < minWords || words > maxWords) continue;
         if (/^[\p{L}\s'-]+$/u.test(val)) textCount++;
@@ -1159,21 +1105,26 @@ export default function SubjectCommentApp() {
       }
     }
 
-    // Second name column: manual override > explicit "Tên" column > merged VnEdu adjacent Column_*
-    if (manualFirstNameCol === '__NONE__') {
-      secondIdx = -1;
-      secondLabel = '';
-    } else if (manualFirstNameCol && headers.includes(manualFirstNameCol) && headers.indexOf(manualFirstNameCol) !== mainIdx) {
-      secondIdx = headers.indexOf(manualFirstNameCol);
-      secondLabel = isPlaceholderCol(manualFirstNameCol) ? 'Tên' : manualFirstNameCol;
-    } else if (firstNameIdx !== -1 && firstNameIdx !== mainIdx) {
+    // Second name column: explicit "Tên" column > merged Excel sub-col > adjacent blank-header Column_*
+    if (firstNameIdx !== -1 && firstNameIdx !== mainIdx) {
       secondIdx = firstNameIdx;
       secondLabel = headers[firstNameIdx];
-    } else if (mainIdx !== -1 && mainIdx + 1 < headers.length) {
-      const nextCol = headers[mainIdx + 1];
-      if (!mappedPeriodCols.has(nextCol) && isPlaceholderCol(nextCol) && hasRowValues(nextCol) && looksLikeNamePart(nextCol, 1, 4)) {
-        secondIdx = mainIdx + 1;
-        secondLabel = 'Tên';
+    } else if (mainIdx !== -1) {
+      const ws = workbook && sheetName ? workbook.Sheets[sheetName] : null;
+      const merges: XLSX.Range[] = (ws && ws['!merges']) || [];
+      const candidates = [mainIdx + 1, mainIdx + 2].filter(i => i < headers.length);
+      for (const candIdx of candidates) {
+        const candCol = headers[candIdx];
+        if (mappedPeriodCols.has(candCol) || !isPlaceholderCol(candCol)) break;
+        if (!hasRowValues(candCol)) continue;
+        const isSameMergedHeader = merges.some(
+          m => m.s.r <= headerRowIndex && m.e.r >= headerRowIndex && m.s.c === mainIdx && m.e.c >= candIdx
+        );
+        if (isSameMergedHeader || looksLikeNamePart(candCol, 1, 4)) {
+          secondIdx = candIdx;
+          secondLabel = 'Tên';
+          break;
+        }
       }
     }
 
@@ -1182,7 +1133,7 @@ export default function SubjectCommentApp() {
     const secondCol = secondIdx !== -1 ? headers[secondIdx] : '';
 
     return { mainCol, mainLabel, secondCol, secondLabel };
-  }, [headers, colMapping, manualFirstNameCol, studentsData]);
+  }, [headers, colMapping, studentsData, workbook, sheetName, headerRowIndex]);
 
   const getStudentDisplayName = useCallback((student: StudentData) => {
     const part1 = studentNameCols.mainCol ? String(student[studentNameCols.mainCol] ?? "").trim() : "";
@@ -1689,57 +1640,6 @@ export default function SubjectCommentApp() {
                 </div>
 
                 <div className="p-4 space-y-6">
-                  {/* Student Name Column Mapping */}
-                  {headers.length > 0 && (
-                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-                      <div className="flex items-center gap-2 mb-3">
-                        <div className="h-4 w-1 bg-blue-500 rounded-full" />
-                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Cột tên học sinh (Theo mẫu Excel)</span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="min-w-0 flex flex-col gap-1.5">
-                          <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500 uppercase">
-                            <User size={11} />
-                            Họ và tên / Họ đệm
-                          </label>
-                          <select
-                            value={studentNameCols.mainCol}
-                            onChange={(e) => setColMapping(prev => ({ ...prev, name: e.target.value }))}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-semibold outline-none focus:border-blue-400 transition-all truncate"
-                          >
-                            <option value="">-- Tự động / Chưa chọn --</option>
-                            {headers.map(h => <option key={h} value={h}>{h}</option>)}
-                          </select>
-                          {studentsData.length > 0 && studentNameCols.mainCol && (
-                            <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-100 rounded-md px-2 py-1 truncate">
-                              Mẫu dòng 1: <b>{String(studentsData[0][studentNameCols.mainCol] || "—")}</b>
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex flex-col gap-1.5">
-                          <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500 uppercase">
-                            <User size={11} />
-                            Cột Tên riêng (nếu Excel tách 2 cột)
-                          </label>
-                          <select
-                            value={manualFirstNameCol || studentNameCols.secondCol}
-                            onChange={(e) => setManualFirstNameCol(e.target.value)}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-semibold outline-none focus:border-blue-400 transition-all truncate"
-                          >
-                            <option value="">-- Tự động --</option>
-                            <option value="__NONE__">-- Không dùng cột phụ --</option>
-                            {headers.map(h => <option key={h} value={h}>{h}</option>)}
-                          </select>
-                          {studentsData.length > 0 && studentNameCols.secondCol && (
-                            <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-100 rounded-md px-2 py-1 truncate">
-                              Mẫu dòng 1: <b>{String(studentsData[0][studentNameCols.secondCol] || "—")}</b>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
                   {/* Period Mappings */}
                   {selectedPeriods.size > 0 && (
                     <div className="space-y-4">
@@ -1948,14 +1848,6 @@ export default function SubjectCommentApp() {
                     Copy
                   </button>
                   <button 
-                    onClick={exportCommentsOnly}
-                    disabled={!isProcessed}
-                    className="flex-1 sm:flex-initial flex items-center justify-center gap-2 bg-white border border-blue-200 text-blue-700 px-4 py-2 rounded-xl text-sm font-semibold hover:bg-blue-50 disabled:opacity-50 transition-all"
-                  >
-                    <FileSpreadsheet size={16} />
-                    Xuất riêng nhận xét
-                  </button>
-                  <button 
                     onClick={exportExcel}
                     className="flex-1 sm:flex-initial flex items-center justify-center gap-2 bg-green-600 text-white px-4 py-2 rounded-xl text-sm font-semibold hover:bg-green-700 transition shadow-lg shadow-green-100 active:scale-95"
                   >
@@ -2053,7 +1945,8 @@ export default function SubjectCommentApp() {
                             const pMap = colMapping.periods[period];
                             const missingInfo = getMissingPeriodFields(s, period);
                             const level = missingInfo.rawLevel;
-                            const levelColor = level === 'T' ? 'bg-green-100 text-green-700 border-green-200' : (level === 'H' ? 'bg-yellow-100 text-yellow-700 border-yellow-200' : (level === 'C' ? 'bg-red-100 text-red-700 border-red-200' : 'bg-gray-100 text-gray-500 border-gray-200'));
+                            const levelUpper = level.toUpperCase();
+                            const levelColor = levelUpper === 'T' ? 'bg-green-100 text-green-700 border-green-200' : (levelUpper === 'H' ? 'bg-yellow-100 text-yellow-700 border-yellow-200' : (levelUpper === 'C' ? 'bg-red-100 text-red-700 border-red-200' : 'bg-gray-100 text-gray-500 border-gray-200'));
 
                             return (
                               <td key={period} className={cn("px-4 py-4", missingInfo.hasMissing && "bg-amber-50/40")}>
@@ -2167,9 +2060,7 @@ export default function SubjectCommentApp() {
                 transition={{ delay: 0.25 }}
                 className="text-sm text-gray-500 text-center mb-8 leading-relaxed"
               >
-                {showConfirm.type === 'all' 
-                  ? "Hệ thống sẽ ghi đè nhận xét vào file Excel gốc của bạn. Hãy đảm bảo bạn đã kiểm tra kỹ nội dung."
-                  : "Hệ thống sẽ tạo một file Excel mới chỉ chứa danh sách nhận xét đã tạo."}
+                Hệ thống sẽ ghi đè nhận xét vào file Excel gốc của bạn. Hãy đảm bảo bạn đã kiểm tra kỹ nội dung.
               </motion.p>
               <div className="flex gap-4">
                 <button 
