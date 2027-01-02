@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import { 
   Upload, 
@@ -7,6 +7,8 @@ import {
   Users, 
   CheckCircle2, 
   AlertCircle, 
+  AlertTriangle,
+  Check,
   Info, 
   Pencil, 
   X, 
@@ -232,7 +234,10 @@ export default function CompetencyApp() {
   const [selectedSubjectLevel, setSelectedSubjectLevel] = useState<string>('Tốt');
   const [bulkSubjectComment, setBulkSubjectComment] = useState('');
   const [newSentence, setNewSentence] = useState('');
+  const [editingSentenceIndex, setEditingSentenceIndex] = useState<number | null>(null);
+  const [editingSentenceText, setEditingSentenceText] = useState('');
   const [students, setStudents] = useState<any[]>([]);
+  const [detectedCriteria, setDetectedCriteria] = useState<string[]>([]);
   const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
   const [isBulkEditOpen, setIsBulkEditOpen] = useState(false);
   const [bulkCriteria, setBulkCriteria] = useState<string>('Yêu nước');
@@ -241,7 +246,8 @@ export default function CompetencyApp() {
   
   const [fileName, setFileName] = useState('');
   const [statusMsg, setStatusMsg] = useState({ text: '', type: '' });
-  const [gradeBlock, setGradeBlock] = useState('k12'); 
+  const [gradeBlock, setGradeBlock] = useState('k12');
+  const [semester, setSemester] = useState<'Học kỳ 1' | 'Học kỳ 2' | 'Cả năm'>('Học kỳ 1');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [editingStudent, setEditingStudent] = useState<any>(null);
@@ -284,7 +290,9 @@ export default function CompetencyApp() {
     
     rows.slice(1).forEach(row => {
       if (row.length < 3) return;
-      const [subject, level, comment] = row;
+      const [subject, level, ...commentParts] = row;
+      const comment = commentParts.join(',').trim();
+      if (!subject || !level || !comment) return;
       if (!bank[subject]) bank[subject] = {};
       if (!bank[subject][level]) bank[subject][level] = [];
       const variations = comment.split('|').map(v => v.trim()).filter(v => v.length > 0);
@@ -324,6 +332,23 @@ export default function CompetencyApp() {
     critBank[lvl] = (critBank[lvl] || []).filter((_, i) => i !== index);
     newBank[critOrSub] = critBank;
     handleUpdateBankFromParsed(newBank);
+    if (editingSentenceIndex === index) {
+      setEditingSentenceIndex(null);
+      setEditingSentenceText('');
+    }
+  };
+
+  const saveEditedSentence = (critOrSub: string, lvl: string, index: number) => {
+    const trimmed = editingSentenceText.trim();
+    if (!trimmed) return;
+    const newBank: Record<string, Record<string, string[]>> = { ...parsedBank };
+    const critBank = { ...(newBank[critOrSub] || {}) };
+    critBank[lvl] = (critBank[lvl] || []).map((item, i) => i === index ? trimmed : item);
+    newBank[critOrSub] = critBank;
+    handleUpdateBankFromParsed(newBank);
+    setEditingSentenceIndex(null);
+    setEditingSentenceText('');
+    setStatusMsg({ text: 'Đã cập nhật mẫu câu thành công!', type: 'success' });
   };
 
   const moveSentence = (critOrSub: string, lvl: string, index: number, direction: 'up' | 'down') => {
@@ -343,6 +368,8 @@ export default function CompetencyApp() {
   const resetToDefault = () => {
     if (confirm(`Bạn có chắc chắn muốn khôi phục toàn bộ mẫu câu Năng lực & Phẩm chất về mặc định không? Các tùy chỉnh của bạn sẽ bị mất.`)) {
       setCommentBankText(defaultCommentBank);
+      setEditingSentenceIndex(null);
+      setEditingSentenceText('');
       setStatusMsg({ text: 'Đã khôi phục mặc định thành công!', type: 'success' });
     }
   };
@@ -352,6 +379,7 @@ export default function CompetencyApp() {
     if (!file) return;
     setFileName(file.name);
     setStudents([]);
+    setDetectedCriteria([]);
     setSelectedStudentIds(new Set());
     setStatusMsg({ text: 'Đang tải và phân tích dữ liệu...', type: 'info' });
     
@@ -363,7 +391,7 @@ export default function CompetencyApp() {
         const firstSheetName = workbook.SheetNames[0];
         const worksheet = workbook.Sheets[firstSheetName];
         const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: "", raw: false }) as any[][];
-        processDataRows(rows);
+        processDataRows(rows, worksheet);
       } catch (error) {
         setStatusMsg({ text: "Lỗi khi đọc nội dung file.", type: 'error' });
       }
@@ -372,22 +400,50 @@ export default function CompetencyApp() {
     e.target.value = '';
   };
 
-  const processDataRows = (rows: any[][]) => {
+  const processDataRows = (rows: any[][], worksheet?: XLSX.WorkSheet) => {
     if (rows.length === 0) {
       setStatusMsg({ text: "File rỗng.", type: 'error' });
       return;
     }
 
-    let colIndices = { name: -1, studentId: -1 };
+    const normalizeCell = (val: any) =>
+      String(val ?? "").replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const merges: XLSX.Range[] = (worksheet && worksheet['!merges']) || [];
+    const getHeaderText = (r: number, c: number) => {
+      const direct = normalizeCell(rows[r]?.[c]);
+      if (direct) return direct;
+      for (const m of merges) {
+        if (m.s.r <= r && m.e.r >= r && m.s.c <= c && m.e.c >= c && c === m.s.c) {
+          const top = normalizeCell(rows[m.s.r]?.[m.s.c]);
+          if (top) return top;
+        }
+      }
+      return "";
+    };
+
+    let colIndices = { name: -1, secondName: -1, studentId: -1 };
+    let headerRowIdx = -1;
     let foundCriteriaCols: Record<string, number> = {};
     let dataStartIndex = -1;
+    const scanLimit = Math.min(rows.length, 20);
 
-    for (let i = 0; i < Math.min(rows.length, 20); i++) {
-      const cols = rows[i].map(c => String(c).toLowerCase().trim());
+    for (let i = 0; i < scanLimit; i++) {
+      const row = rows[i] || [];
+      const cols = row.map((_c, idx) => getHeaderText(i, idx).toLowerCase());
       
       cols.forEach((colStr, index) => {
-        if (colStr.includes('họ và tên') || colStr.includes('họ tên') || colStr === 'tên học sinh') colIndices.name = index;
-        if (colStr.includes('mã học sinh') || colStr.includes('mã hs') || colStr.includes('mã định danh')) colIndices.studentId = index;
+        if (colStr.includes('họ và tên') || colStr.includes('họ tên') || colStr === 'tên học sinh' || colStr === 'họ đệm' || colStr === 'họ lót') {
+          if (colIndices.name === -1 || colStr.includes('họ và tên') || colStr.includes('họ tên')) {
+            colIndices.name = index;
+            headerRowIdx = i;
+          }
+        }
+        if (colStr === 'tên' && index !== colIndices.name) {
+          colIndices.secondName = index;
+        }
+        if (colStr.includes('mã học sinh') || colStr.includes('mã hs') || colStr.includes('mã định danh')) {
+          colIndices.studentId = index;
+        }
 
         Object.keys(criteriaMapping).forEach(mainCriteria => {
           const keywords = criteriaMapping[mainCriteria];
@@ -397,8 +453,8 @@ export default function CompetencyApp() {
         });
       });
 
-      if (cols.length > 0 && String(cols[0]).trim() !== '' && /^\d+$/.test(String(cols[0]).trim())) {
-        if (dataStartIndex === -1) dataStartIndex = i;
+      if (dataStartIndex === -1 && cols.length > 0 && cols[0] !== '' && /^\d+$/.test(cols[0])) {
+        if (i > 0) dataStartIndex = i;
       }
     }
 
@@ -407,34 +463,78 @@ export default function CompetencyApp() {
       return;
     }
 
+    const startIdx = dataStartIndex !== -1 ? dataStartIndex : (headerRowIdx !== -1 ? headerRowIdx + 1 : 10);
+
+    // Detect horizontally merged "Họ và tên" spanning 2 columns (or adjacent blank-header first name column)
+    if (colIndices.secondName === -1) {
+      const nextIdx = colIndices.name + 1;
+      const criteriaColSet = new Set(Object.values(foundCriteriaCols));
+      const nextHeader = headerRowIdx !== -1 ? getHeaderText(headerRowIdx, nextIdx) : "";
+      if (!criteriaColSet.has(nextIdx) && nextHeader === "") {
+        let checked = 0;
+        let textCount = 0;
+        for (let r = startIdx; r < Math.min(rows.length, startIdx + 25); r++) {
+          const val = normalizeCell(rows[r]?.[nextIdx]);
+          if (!val) continue;
+          checked++;
+          if (/^[\d.,/\-\s]+$/.test(val)) continue;
+          if (/^(?:[THCDĐ]|HTT|CHT|HT|KĐ|Đ)$/i.test(val)) continue;
+          if (val.split(/\s+/).length <= 4 && /^[\p{L}\s'-]+$/u.test(val)) textCount++;
+        }
+        const isMergedWithName = headerRowIdx !== -1 && merges.some(
+          m => m.s.r <= headerRowIdx && m.e.r >= headerRowIdx && m.s.c === colIndices.name && m.e.c >= nextIdx
+        );
+        if (checked > 0 && (isMergedWithName || textCount / checked >= 0.6)) {
+          colIndices.secondName = nextIdx;
+        }
+      }
+    }
+
+    const detectedKeys = Object.keys(foundCriteriaCols);
+    setDetectedCriteria(detectedKeys);
+
     const results = [];
-    const startIdx = dataStartIndex !== -1 ? dataStartIndex : 10;
+    let missingCount = 0;
 
     for (let i = startIdx; i < rows.length; i++) {
       const row = rows[i];
-      if (row.length <= colIndices.name || !row[colIndices.name]) continue;
+      if (!row) continue;
 
-      const name = String(row[colIndices.name]).trim();
+      const part1 = normalizeCell(row[colIndices.name]);
+      const part2 = colIndices.secondName !== -1 ? normalizeCell(row[colIndices.secondName]) : "";
+      const name = (part1 && part2 && part1 !== part2 && !part1.endsWith(part2))
+        ? `${part1} ${part2}`
+        : (part1 || part2);
+
       if (!name || name.toLowerCase().includes('tổng số') || name.toLowerCase().includes('trung bình')) continue;
       
-      const studentId = colIndices.studentId !== -1 ? String(row[colIndices.studentId]).trim() : '';
+      const studentId = colIndices.studentId !== -1 ? normalizeCell(row[colIndices.studentId]) : '';
 
       const originalGrades: Record<string, string> = {};
       const individualComments: Record<string, string> = {}; 
       const studentIndex = results.length; 
+      let studentHasMissing = false;
       
       // Process competency criteria
       const randomOffset = Math.floor(Math.random() * 100);
-      Object.keys(foundCriteriaCols).forEach(criteria => {
+      detectedKeys.forEach(criteria => {
         const colIdx = foundCriteriaCols[criteria];
-        let rawGrade = row[colIdx] ? String(row[colIdx]).trim() : '';
+        let rawGrade = row[colIdx] ? normalizeCell(row[colIdx]) : '';
+        if (!rawGrade) {
+          originalGrades[criteria] = '';
+          individualComments[criteria] = '';
+          if (!(gradeBlock === 'k12' && (criteria === 'Công nghệ' || criteria === 'Tin học'))) {
+            studentHasMissing = true;
+          }
+          return;
+        }
+
         let gradeStr = rawGrade.toUpperCase();
         originalGrades[criteria] = gradeStr;
         const level = levelMapping[gradeStr] || gradeStr;
         
         const possibleComments = parsedBank[criteria] && parsedBank[criteria][level];
         if (possibleComments && possibleComments.length > 0) {
-          // Use random offset to avoid starting from the first comment every time
           individualComments[criteria] = possibleComments[(studentIndex + randomOffset) % possibleComments.length];
         } else {
           let fallback = rawGrade;
@@ -449,6 +549,8 @@ export default function CompetencyApp() {
         }
       });
 
+      if (studentHasMissing) missingCount++;
+
       results.push({
         id: `std_${i}`,
         studentId,
@@ -461,7 +563,11 @@ export default function CompetencyApp() {
     }
 
     setStudents(results);
-    setStatusMsg({ text: `Xử lý thành công! Đã quy chuẩn và đa dạng hoá lời nhận xét cho ${results.length} học sinh.`, type: 'success' });
+    if (missingCount > 0) {
+      setStatusMsg({ text: `Đã xử lý ${results.length} học sinh. Cảnh báo: ${missingCount} HS có ô mức đánh giá bị trống (đã ẩn nhận xét ở các ô trống).`, type: 'error' });
+    } else {
+      setStatusMsg({ text: `Xử lý thành công! Đã quy chuẩn và đa dạng hoá lời nhận xét cho ${results.length} học sinh.`, type: 'success' });
+    }
   };
 
   const deleteStudent = (studentId: string) => {
@@ -526,10 +632,54 @@ export default function CompetencyApp() {
   const clearAllData = () => {
     if (window.confirm("Xóa toàn bộ danh sách học sinh và file đã tải?")) {
       setStudents([]);
+      setDetectedCriteria([]);
       setSelectedStudentIds(new Set());
       setFileName('');
       setStatusMsg({ text: "Đã xóa toàn bộ dữ liệu!", type: 'info' });
     }
+  };
+
+  const missingGradeSummary = useMemo(() => {
+    const activeCriteria = detectedCriteria.filter(
+      c => !(gradeBlock === 'k12' && (c === 'Công nghệ' || c === 'Tin học'))
+    );
+    if (activeCriteria.length === 0 || students.length === 0) {
+      return { studentCount: 0, missingCells: 0 };
+    }
+    let studentCount = 0;
+    let missingCells = 0;
+    students.forEach(std => {
+      let hasMissing = false;
+      activeCriteria.forEach(crit => {
+        if (!String(std.originalGrades?.[crit] ?? "").trim()) {
+          hasMissing = true;
+          missingCells++;
+        }
+      });
+      if (hasMissing) studentCount++;
+    });
+    return { studentCount, missingCells };
+  }, [students, detectedCriteria, gradeBlock]);
+
+  const renderCriteriaCell = (std: any, criteria: string, gradeColorClass: string) => {
+    const grade = String(std.originalGrades?.[criteria] ?? "").trim();
+    const isMissing = detectedCriteria.includes(criteria) && grade === "";
+    if (isMissing) {
+      return (
+        <td className="border border-slate-200 px-2 py-1.5 bg-amber-50/60 text-center">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+            <AlertTriangle className="w-3 h-3" />
+            Chưa nhập
+          </span>
+        </td>
+      );
+    }
+    return (
+      <td className="border border-slate-200 px-2 py-1">
+        <span className={`font-bold ${gradeColorClass} mr-1`}>({grade || "-"})</span>
+        {std.individualComments[criteria]}
+      </td>
+    );
   };
 
   const handleShuffleComments = () => {
@@ -543,7 +693,11 @@ export default function CompetencyApp() {
       
       const newIndividual: Record<string, string> = { ...std.individualComments };
       Object.keys(std.originalGrades).forEach(crit => {
-        const grade = std.originalGrades[crit];
+        const grade = String(std.originalGrades[crit] ?? "").trim();
+        if (!grade) {
+          newIndividual[crit] = "";
+          return;
+        }
         const level = levelMapping[grade] || grade;
         const options = parsedBank[crit]?.[level];
         if (options && options.length > 1) {
@@ -784,7 +938,7 @@ export default function CompetencyApp() {
             idx + 1,
             std.studentId || "",
             std.name,
-            "Học kỳ 1", 
+            semester, 
             std.comments.chung,
             std.individualComments["Tự chủ và tự học"] || "",
             std.individualComments["Giao tiếp và hợp tác"] || "",
@@ -840,7 +994,7 @@ export default function CompetencyApp() {
             idx + 1,
             std.studentId || "",
             std.name,
-            "Học kỳ 1", 
+            semester, 
             std.comments.chung,
             std.individualComments["Tự chủ và tự học"] || "",
             std.individualComments["Giao tiếp và hợp tác"] || "",
@@ -949,30 +1103,44 @@ export default function CompetencyApp() {
                   <Info className="w-5 h-5" /> Bước 1: Chọn Khối lớp & Tải lên bảng điểm
                 </h3>
                 
-                {/* LỰA CHỌN KHỐI LỚP */}
-                <div className="bg-white p-4 rounded-md border border-slate-200 w-full mb-5 flex flex-col sm:flex-row gap-6 shadow-sm">
-                  <label className={`flex items-center gap-3 cursor-pointer p-2 rounded ${gradeBlock === 'k12' ? 'bg-blue-50 font-semibold text-blue-700' : 'text-slate-600 hover:bg-slate-50'}`}>
-                    <input 
-                      type="radio" 
-                      name="gradeBlock" 
-                      value="k12" 
-                      checked={gradeBlock === 'k12'} 
-                      onChange={() => setGradeBlock('k12')}
-                      className="w-5 h-5 text-blue-600 focus:ring-blue-500"
-                    />
-                    Khối 1, 2 (Mẫu 20 Cột)
-                  </label>
-                  <label className={`flex items-center gap-3 cursor-pointer p-2 rounded ${gradeBlock === 'k345' ? 'bg-blue-50 font-semibold text-blue-700' : 'text-slate-600 hover:bg-slate-50'}`}>
-                    <input 
-                      type="radio" 
-                      name="gradeBlock" 
-                      value="k345" 
-                      checked={gradeBlock === 'k345'} 
-                      onChange={() => setGradeBlock('k345')}
-                      className="w-5 h-5 text-blue-600 focus:ring-blue-500"
-                    />
-                    Khối 3, 4, 5 (Có Công nghệ, Tin học)
-                  </label>
+                {/* LỰA CHỌN KHỐI LỚP & HỌC KÌ */}
+                <div className="bg-white p-4 rounded-md border border-slate-200 w-full mb-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm">
+                  <div className="flex flex-col sm:flex-row gap-4 sm:gap-6">
+                    <label className={`flex items-center gap-3 cursor-pointer p-2 rounded ${gradeBlock === 'k12' ? 'bg-blue-50 font-semibold text-blue-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+                      <input 
+                        type="radio" 
+                        name="gradeBlock" 
+                        value="k12" 
+                        checked={gradeBlock === 'k12'} 
+                        onChange={() => setGradeBlock('k12')}
+                        className="w-5 h-5 text-blue-600 focus:ring-blue-500"
+                      />
+                      Khối 1, 2 (Mẫu 20 Cột)
+                    </label>
+                    <label className={`flex items-center gap-3 cursor-pointer p-2 rounded ${gradeBlock === 'k345' ? 'bg-blue-50 font-semibold text-blue-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+                      <input 
+                        type="radio" 
+                        name="gradeBlock" 
+                        value="k345" 
+                        checked={gradeBlock === 'k345'} 
+                        onChange={() => setGradeBlock('k345')}
+                        className="w-5 h-5 text-blue-600 focus:ring-blue-500"
+                      />
+                      Khối 3, 4, 5 (Có Công nghệ, Tin học)
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-500 uppercase whitespace-nowrap">Học kì xuất Excel:</span>
+                    <select
+                      value={semester}
+                      onChange={(e) => setSemester(e.target.value as 'Học kỳ 1' | 'Học kỳ 2' | 'Cả năm')}
+                      className="px-3 py-2 border border-slate-300 rounded-md text-sm font-medium bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                    >
+                      <option value="Học kỳ 1">Học kỳ 1</option>
+                      <option value="Học kỳ 2">Học kỳ 2</option>
+                      <option value="Cả năm">Cả năm</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div className="flex items-start gap-2 text-sm text-indigo-700 mb-4 bg-white p-3 rounded shadow-sm border border-indigo-100 w-full">
@@ -1006,10 +1174,18 @@ export default function CompetencyApp() {
               {students.length > 0 && (
                 <div className="border border-slate-300 rounded-lg overflow-hidden bg-white shadow-sm flex flex-col">
                   <div className="bg-slate-50 px-4 py-4 border-b border-slate-300 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                    <h3 className="font-semibold text-slate-800 text-sm">
-                      Bước 2: Kết quả xem trước ({students.length} học sinh)
-                    </h3>
-                      <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <h3 className="font-semibold text-slate-800 text-sm">
+                        Bước 2: Kết quả xem trước ({students.length} học sinh)
+                      </h3>
+                      {missingGradeSummary.studentCount > 0 && (
+                        <span className="inline-flex items-center gap-1.5 bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-bold px-2.5 py-1 rounded-full">
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          {missingGradeSummary.studentCount} HS thiếu mức đánh giá ({missingGradeSummary.missingCells} ô trống)
+                        </span>
+                      )}
+                    </div>
+                      <div className="flex flex-wrap items-center gap-3">
                       <div className="flex items-center bg-white border border-red-200 rounded-md overflow-hidden shadow-sm">
                         <button 
                           onClick={clearAllComments}
@@ -1134,76 +1310,27 @@ export default function CompetencyApp() {
                             
                             {/* Cột Chung */}
                             <td className="border border-slate-200 px-2 py-1 bg-blue-50/10 italic text-[10px]">{std.comments.chung}</td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-blue-600 mr-1">({std.originalGrades["Tự chủ và tự học"] || "-"})</span>
-                              {std.individualComments["Tự chủ và tự học"]}
-                            </td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-blue-600 mr-1">({std.originalGrades["Giao tiếp và hợp tác"] || "-"})</span>
-                              {std.individualComments["Giao tiếp và hợp tác"]}
-                            </td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-blue-600 mr-1">({std.originalGrades["Giải quyết vấn đề"] || "-"})</span>
-                              {std.individualComments["Giải quyết vấn đề"]}
-                            </td>
+                            {renderCriteriaCell(std, "Tự chủ và tự học", "text-blue-600")}
+                            {renderCriteriaCell(std, "Giao tiếp và hợp tác", "text-blue-600")}
+                            {renderCriteriaCell(std, "Giải quyết vấn đề", "text-blue-600")}
                             
                             {/* Cột Đặc thù */}
                             <td className="border border-slate-200 px-2 py-1 bg-green-50/10 italic text-[10px]">{std.comments.dacThu}</td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-green-600 mr-1">({std.originalGrades["Ngôn ngữ"] || "-"})</span>
-                              {std.individualComments["Ngôn ngữ"]}
-                            </td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-green-600 mr-1">({std.originalGrades["Tính toán"] || "-"})</span>
-                              {std.individualComments["Tính toán"]}
-                            </td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-green-600 mr-1">({std.originalGrades["Khoa học"] || "-"})</span>
-                              {std.individualComments["Khoa học"]}
-                            </td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-green-600 mr-1">({std.originalGrades["Thẩm mĩ"] || "-"})</span>
-                              {std.individualComments["Thẩm mĩ"]}
-                            </td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-green-600 mr-1">({std.originalGrades["Thể chất"] || "-"})</span>
-                              {std.individualComments["Thể chất"]}
-                            </td>
-                            {gradeBlock === 'k345' && (
-                              <td className="border border-slate-200 px-2 py-1">
-                                <span className="font-bold text-green-600 mr-1">({std.originalGrades["Công nghệ"] || "-"})</span>
-                                {std.individualComments["Công nghệ"]}
-                              </td>
-                            )}
-                            {gradeBlock === 'k345' && (
-                              <td className="border border-slate-200 px-2 py-1">
-                                <span className="font-bold text-green-600 mr-1">({std.originalGrades["Tin học"] || "-"})</span>
-                                {std.individualComments["Tin học"]}
-                              </td>
-                            )}
+                            {renderCriteriaCell(std, "Ngôn ngữ", "text-green-600")}
+                            {renderCriteriaCell(std, "Tính toán", "text-green-600")}
+                            {renderCriteriaCell(std, "Khoa học", "text-green-600")}
+                            {renderCriteriaCell(std, "Thẩm mĩ", "text-green-600")}
+                            {renderCriteriaCell(std, "Thể chất", "text-green-600")}
+                            {gradeBlock === 'k345' && renderCriteriaCell(std, "Công nghệ", "text-green-600")}
+                            {gradeBlock === 'k345' && renderCriteriaCell(std, "Tin học", "text-green-600")}
                             
                             {/* Cột Phẩm chất */}
                             <td className="border border-slate-200 px-2 py-1 bg-amber-50/10 italic text-[10px]">{std.comments.phamChat}</td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-amber-600 mr-1">({std.originalGrades["Yêu nước"] || "-"})</span>
-                              {std.individualComments["Yêu nước"]}
-                            </td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-amber-600 mr-1">({std.originalGrades["Nhân ái"] || "-"})</span>
-                              {std.individualComments["Nhân ái"]}
-                            </td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-amber-600 mr-1">({std.originalGrades["Chăm chỉ"] || "-"})</span>
-                              {std.individualComments["Chăm chỉ"]}
-                            </td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-amber-600 mr-1">({std.originalGrades["Trung thực"] || "-"})</span>
-                              {std.individualComments["Trung thực"]}
-                            </td>
-                            <td className="border border-slate-200 px-2 py-1">
-                              <span className="font-bold text-amber-600 mr-1">({std.originalGrades["Trách nhiệm"] || "-"})</span>
-                              {std.individualComments["Trách nhiệm"]}
-                            </td>
+                            {renderCriteriaCell(std, "Yêu nước", "text-amber-600")}
+                            {renderCriteriaCell(std, "Nhân ái", "text-amber-600")}
+                            {renderCriteriaCell(std, "Chăm chỉ", "text-amber-600")}
+                            {renderCriteriaCell(std, "Trung thực", "text-amber-600")}
+                            {renderCriteriaCell(std, "Trách nhiệm", "text-amber-600")}
                           </tr>
                         ))}
                       </tbody>
@@ -1214,38 +1341,61 @@ export default function CompetencyApp() {
             </div>
           )}
 
-          {/* TAB 2: SETTINGS */}
+          {/* TAB 2: SUBJECTS */}
           {activeTab === 'subjects' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {students.map((student) => (
-                  <div key={student.id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-all">
-                    <div className="flex justify-between items-start mb-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-700 font-bold">
-                          {student.name.split(' ').pop()?.charAt(0)}
+              {students.length === 0 ? (
+                <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-12 text-center text-slate-500">
+                  <BookOpen className="w-12 h-12 mx-auto mb-3 text-slate-300" />
+                  <p className="text-sm font-semibold text-slate-700 mb-1">Chưa có danh sách học sinh</p>
+                  <p className="text-xs text-slate-400">
+                    Hãy tải file bảng điểm ở tab <b>Tạo Nhận Xét & Xuất File</b> trước, hoặc chuyển sang tab chính <b>Nhận xét môn học</b> ở thanh trên cùng để tạo nhận xét riêng theo file Excel từng môn.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  {students.map((student) => (
+                    <div key={student.id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-all">
+                      <div className="flex justify-between items-start mb-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-700 font-bold">
+                            {student.name.split(' ').pop()?.charAt(0)}
+                          </div>
+                          <div>
+                            <h4 className="font-bold text-sm">{student.name}</h4>
+                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Mã HS: {student.studentId || "—"}</p>
+                          </div>
                         </div>
-                        <div>
-                          <h4 className="font-bold text-sm">{student.name}</h4>
-                          <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Mã HS: {student.studentId}</p>
-                        </div>
+                        <button
+                          onClick={() => {
+                            setModalSection('subjects');
+                            openEditModal(student);
+                          }}
+                          className="p-2 text-slate-400 hover:text-indigo-600 transition-colors"
+                          title="Thêm / sửa nhận xét môn học"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
                       </div>
-                      <button onClick={() => openEditModal(student)} className="p-2 text-slate-400 hover:text-indigo-600 transition-colors">
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                    </div>
 
-                    <div className="space-y-3">
-                      {Object.entries(student.subjectComments).map(([subject, comment]: [string, any]) => (
-                        <div key={subject} className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                          <label className="block text-[10px] font-black text-slate-400 uppercase mb-1">{subject}</label>
-                          <p className="text-[11px] text-slate-700 line-clamp-2 italic">{comment || "Chưa có nhận xét..."}</p>
-                        </div>
-                      ))}
+                      <div className="space-y-3">
+                        {Object.keys(student.subjectComments || {}).length === 0 ? (
+                          <p className="text-[11px] text-slate-400 italic bg-slate-50 p-3 rounded-xl border border-dashed border-slate-200 text-center">
+                            Chưa có nhận xét môn học — bấm biểu tượng bút chì để thêm.
+                          </p>
+                        ) : (
+                          Object.entries(student.subjectComments).map(([subject, comment]: [string, any]) => (
+                            <div key={subject} className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-1">{subject}</label>
+                              <p className="text-[11px] text-slate-700 line-clamp-2 italic">{comment || "Chưa có nhận xét..."}</p>
+                            </div>
+                          ))
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -1279,7 +1429,11 @@ export default function CompetencyApp() {
                       <label className="block text-xs font-bold text-slate-400 uppercase mb-2">Tiêu chí</label>
                       <select 
                         value={selectedCriteria}
-                        onChange={(e) => setSelectedCriteria(e.target.value)}
+                        onChange={(e) => {
+                          setSelectedCriteria(e.target.value);
+                          setEditingSentenceIndex(null);
+                          setEditingSentenceText('');
+                        }}
                         className="w-full p-2 border border-slate-300 rounded-lg text-sm bg-white"
                       >
                         {Object.keys(criteriaMapping).map(c => <option key={c} value={c}>{c}</option>)}
@@ -1291,7 +1445,11 @@ export default function CompetencyApp() {
                         {['Tốt', 'Đạt', 'Cần cố gắng'].map(lvl => (
                           <button
                             key={lvl}
-                            onClick={() => setSelectedLevel(lvl)}
+                            onClick={() => {
+                              setSelectedLevel(lvl);
+                              setEditingSentenceIndex(null);
+                              setEditingSentenceText('');
+                            }}
                             className={`px-2 py-2 rounded-lg text-xs font-bold transition-all border ${selectedLevel === lvl ? 'bg-indigo-600 text-white border-indigo-600 shadow-md' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
                           >
                             {lvl}
@@ -1358,19 +1516,60 @@ export default function CompetencyApp() {
                               </button>
                             </div>
 
-                            <div className="flex-grow text-sm text-slate-700 leading-relaxed font-medium pt-0.5">
-                              {sentence}
-                            </div>
+                            {editingSentenceIndex === idx ? (
+                              <div className="flex-grow flex flex-col gap-2">
+                                <textarea
+                                  value={editingSentenceText}
+                                  onChange={(e) => setEditingSentenceText(e.target.value)}
+                                  className="w-full p-2.5 border border-indigo-300 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500/20 outline-none resize-none h-20"
+                                  autoFocus
+                                />
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    onClick={() => {
+                                      setEditingSentenceIndex(null);
+                                      setEditingSentenceText('');
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200"
+                                  >
+                                    Hủy
+                                  </button>
+                                  <button
+                                    onClick={() => saveEditedSentence(selectedCriteria, selectedLevel, idx)}
+                                    className="px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 flex items-center gap-1"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    Lưu
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="flex-grow text-sm text-slate-700 leading-relaxed font-medium pt-0.5">
+                                  {sentence}
+                                </div>
 
-                            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                              <button 
-                                onClick={() => deleteSentence(selectedCriteria, selectedLevel, idx)}
-                                className="text-slate-400 hover:text-red-500 transition-colors p-2 hover:bg-red-50 rounded-lg"
-                                title="Xóa mẫu câu"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
+                                <div className="flex gap-1 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                                  <button
+                                    onClick={() => {
+                                      setEditingSentenceIndex(idx);
+                                      setEditingSentenceText(sentence);
+                                    }}
+                                    className="text-slate-400 hover:text-indigo-600 transition-colors p-2 hover:bg-indigo-50 rounded-lg"
+                                    title="Chỉnh sửa mẫu câu"
+                                  >
+                                    <Pencil className="w-4 h-4" />
+                                  </button>
+                                  <button 
+                                    onClick={() => deleteSentence(selectedCriteria, selectedLevel, idx)}
+                                    className="text-slate-400 hover:text-red-500 transition-colors p-2 hover:bg-red-50 rounded-lg"
+                                    title="Xóa mẫu câu"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </>
+                            )}
                           </div>
                         );
                       }) || (
