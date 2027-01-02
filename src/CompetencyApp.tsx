@@ -558,7 +558,7 @@ export default function CompetencyApp() {
         originalGrades,
         individualComments,
         subjectComments: {},
-        comments: generateGroupedComments(individualComments)
+        comments: generateGroupedComments(individualComments, {}, originalGrades, studentIndex)
       });
     }
 
@@ -604,11 +604,11 @@ export default function CompetencyApp() {
       return;
     }
     
-    setStudents(prev => prev.map(std => {
+    setStudents(prev => prev.map((std, idx) => {
       if (selectedStudentIds.has(std.id)) {
         return {
           ...std,
-          comments: generateGroupedComments(std.individualComments, std.subjectComments)
+          comments: generateGroupedComments(std.individualComments, std.subjectComments, std.originalGrades, idx + Math.floor(Math.random() * 10))
         };
       }
       return std;
@@ -713,7 +713,7 @@ export default function CompetencyApp() {
       return {
         ...std,
         individualComments: newIndividual,
-        comments: generateGroupedComments(newIndividual, std.subjectComments)
+        comments: generateGroupedComments(newIndividual, std.subjectComments, std.originalGrades, Math.floor(Math.random() * 10))
       };
     }));
     setStatusMsg({ text: `Đã trộn ngẫu nhiên nhận xét cho ${selectedStudentIds.size} học sinh.`, type: 'success' });
@@ -807,7 +807,7 @@ export default function CompetencyApp() {
           return {
             ...std,
             subjectComments: updatedSubject,
-            comments: generateGroupedComments(std.individualComments, updatedSubject)
+            comments: generateGroupedComments(std.individualComments, updatedSubject, std.originalGrades, idx)
           };
         }
 
@@ -816,7 +816,7 @@ export default function CompetencyApp() {
         return {
           ...std,
           individualComments: updatedIndividual,
-          comments: generateGroupedComments(updatedIndividual, std.subjectComments)
+          comments: generateGroupedComments(updatedIndividual, std.subjectComments, std.originalGrades, idx)
         };
       }
       return std;
@@ -828,37 +828,163 @@ export default function CompetencyApp() {
     setStatusMsg({ text: `Đã áp dụng nhận xét cho ${selectedStudentIds.size} học sinh${variations.length > 1 ? ` (đa dạng hóa ${variations.length} mẫu)` : ''}.`, type: 'success' });
   };
 
-  const generateGroupedComments = (individualComments: Record<string, string>, subjectComments: Record<string, string> = {}) => {
-    let grouped: Record<string, string[]> = { chung: [], dacThu: [], phamChat: [] };
-    
-    Object.keys(individualComments).forEach(criteria => {
-      const comment = individualComments[criteria];
-      const cat = categoryMap[criteria];
-      
-      if (gradeBlock === 'k12' && (criteria === 'Công nghệ' || criteria === 'Tin học')) return;
-
-      if (cat && comment && comment.length > 2) {
-        grouped[cat].push(comment);
-      }
-    });
-
-    // Add subject comments to dacThu (Specific Competencies)
-    Object.entries(subjectComments).forEach(([sub, comment]) => {
-      if (comment && comment.length > 2) {
-        grouped.dacThu.push(comment);
-      }
-    });
-
-    const formatString = (arr: string[]) => {
-      if (arr.length === 0) return "";
-      let str = arr.join(' ');
-      return str.charAt(0).toUpperCase() + str.slice(1);
+  const generateGroupedComments = (
+    individualComments: Record<string, string>,
+    subjectComments: Record<string, string> = {},
+    originalGrades: Record<string, string> = {},
+    seed = 0
+  ) => {
+    const shortLabels: Record<string, string> = {
+      'Tự chủ và tự học': 'tự chủ và tự học',
+      'Giao tiếp và hợp tác': 'giao tiếp và hợp tác',
+      'Giải quyết vấn đề': 'giải quyết vấn đề sáng tạo',
+      'Ngôn ngữ': 'ngôn ngữ',
+      'Tính toán': 'tính toán',
+      'Khoa học': 'khoa học',
+      'Thẩm mĩ': 'thẩm mĩ',
+      'Thể chất': 'thể chất',
+      'Công nghệ': 'công nghệ',
+      'Tin học': 'tin học',
+      'Yêu nước': 'yêu nước',
+      'Nhân ái': 'nhân ái',
+      'Chăm chỉ': 'chăm chỉ',
+      'Trung thực': 'trung thực',
+      'Trách nhiệm': 'trách nhiệm',
+      'Đạo đức': 'đạo đức'
     };
 
+    const formatList = (items: string[]) => {
+      if (items.length === 0) return '';
+      if (items.length === 1) return items[0];
+      const hasConjunction = items.some(item => item.includes(' và '));
+      if (hasConjunction || items.length > 2) return items.join(', ');
+      return `${items[0]} và ${items[1]}`;
+    };
+
+    const pick = (arr: string[], offset = 0) => arr[Math.abs(seed + offset) % arr.length];
+
+    const buckets: Record<'chung' | 'dacThu' | 'phamChat', { good: string[]; fair: string[]; poor: string[] }> = {
+      chung: { good: [], fair: [], poor: [] },
+      dacThu: { good: [], fair: [], poor: [] },
+      phamChat: { good: [], fair: [], poor: [] }
+    };
+
+    const allCriteria = Array.from(new Set([...Object.keys(originalGrades), ...Object.keys(individualComments)]));
+    allCriteria.forEach(criteria => {
+      if (gradeBlock === 'k12' && (criteria === 'Công nghệ' || criteria === 'Tin học')) return;
+      const cat = categoryMap[criteria] as 'chung' | 'dacThu' | 'phamChat' | undefined;
+      if (!cat) return;
+
+      const rawGrade = String(originalGrades[criteria] ?? '').trim().toUpperCase();
+      const comment = String(individualComments[criteria] ?? '').trim();
+      if (!rawGrade && !comment) return;
+
+      const mappedLevel = levelMapping[rawGrade] || rawGrade;
+      const label = shortLabels[criteria] || criteria.toLowerCase();
+
+      if (mappedLevel === 'Tốt') buckets[cat].good.push(label);
+      else if (mappedLevel === 'Đạt') buckets[cat].fair.push(label);
+      else if (mappedLevel === 'Cần cố gắng') buckets[cat].poor.push(label);
+      else if (comment.length > 2) buckets[cat].fair.push(label);
+    });
+
+    const summarizeGroup = (cat: 'chung' | 'dacThu' | 'phamChat') => {
+      const { good, fair, poor } = buckets[cat];
+      const total = good.length + fair.length + poor.length;
+      if (total === 0) return '';
+
+      const goodTop = good.slice(0, 3);
+      const poorTop = poor.slice(0, 3);
+
+      // 1. All Tốt
+      if (fair.length === 0 && poor.length === 0) {
+        if (cat === 'chung') {
+          return pick([
+            'Em phát huy tốt năng lực tự chủ, tự học, giao tiếp và giải quyết vấn đề sáng tạo.',
+            'Em chủ động trong học tập, giao tiếp tự tin và hợp tác nhóm rất hiệu quả.',
+            'Em biết tự học, phối hợp tốt với bạn bè và xử lý tình huống linh hoạt, sáng tạo.',
+            'Em có năng lực chung nổi bật, luôn tự giác, mạnh dạn và sáng tạo trong học tập.'
+          ]);
+        }
+        if (cat === 'dacThu') {
+          return pick([
+            'Em thể hiện tốt các năng lực đặc thù, biết vận dụng hiệu quả kiến thức vào thực tế.',
+            'Em phát huy tốt năng lực chuyên môn ở các môn học và hoàn thành xuất sắc nhiệm vụ.',
+            'Em có khả năng vận dụng linh hoạt các năng lực đặc thù trong học tập và thực hành.',
+            'Em nắm vững và thể hiện tốt các năng lực đặc thù, có nhiều tiến bộ đáng khen.'
+          ], 1);
+        }
+        return pick([
+          'Em có phẩm chất tốt: chăm chỉ, trung thực, đoàn kết và chấp hành tốt nội quy lớp học.',
+          'Em ngoan ngoãn, lễ phép, biết yêu thương bạn bè và có ý thức trách nhiệm cao.',
+          'Em luôn gương mẫu trong nề nếp, chăm học, thật thà và tích cực tham gia hoạt động chung.',
+          'Em rèn luyện tốt các phẩm chất, biết chia sẻ với mọi người và giữ gìn vệ sinh chung.'
+        ], 2);
+      }
+
+      // 2. All Đạt
+      if (good.length === 0 && poor.length === 0) {
+        if (cat === 'chung') {
+          return pick([
+            'Em đạt các năng lực chung ở mức cơ bản, cần chủ động và mạnh dạn hơn khi hợp tác.',
+            'Em bước đầu biết tự học và hợp tác nhóm, cần tích cực phát huy thêm.'
+          ]);
+        }
+        if (cat === 'dacThu') {
+          return pick([
+            'Em đáp ứng yêu cầu cơ bản ở các năng lực đặc thù, cần tích cực rèn luyện thêm.',
+            'Em thực hiện đạt yêu cầu các năng lực đặc thù, cần chủ động vận dụng vào thực tế.'
+          ], 1);
+        }
+        return pick([
+          'Em thực hiện đạt yêu cầu các phẩm chất, biết vâng lời thầy cô và hòa đồng với bạn bè.',
+          'Em có ý thức rèn luyện phẩm chất, thực hiện tương đối đầy đủ nội quy trường lớp.'
+        ], 2);
+      }
+
+      // 3. Mix of Tốt and Đạt (no Cần cố gắng)
+      if (poor.length === 0) {
+        const highlight = formatList(goodTop);
+        if (cat === 'chung') {
+          return pick([
+            `Em đạt yêu cầu các năng lực chung, nổi bật về ${highlight}.`,
+            `Em thể hiện tốt ${highlight}; các năng lực chung khác đạt yêu cầu.`
+          ]);
+        }
+        if (cat === 'dacThu') {
+          return pick([
+            `Em đáp ứng yêu cầu các năng lực đặc thù, nổi bật về ${highlight}.`,
+            `Em thể hiện tốt năng lực ${highlight}; các năng lực đặc thù khác ở mức đạt.`
+          ], 1);
+        }
+        return pick([
+          `Em rèn luyện tốt phẩm chất ${highlight}; các phẩm chất khác đạt yêu cầu.`,
+          `Em ngoan ngoãn, đạt yêu cầu các phẩm chất, nổi bật ở tinh thần ${highlight}.`
+        ], 2);
+      }
+
+      // 4. Has Cần cố gắng
+      const needText = formatList(poorTop);
+      if (good.length > 0) {
+        return `Em thể hiện tốt về ${formatList(good.slice(0, 2))}, tuy nhiên cần cố gắng rèn thêm về ${needText}.`;
+      }
+      if (fair.length > 0) {
+        return `Em đạt yêu cầu cơ bản ở các tiêu chí khác, nhưng cần nỗ lực rèn thêm về ${needText}.`;
+      }
+      return `Em cần cố gắng và được hỗ trợ thêm để rèn luyện về ${needText}.`;
+    };
+
+    const extraSubjects = Object.values(subjectComments)
+      .map(c => String(c ?? '').trim())
+      .filter(c => c.length > 2);
+
+    const dacThuBase = summarizeGroup('dacThu');
+    const dacThuMerged = [dacThuBase, ...extraSubjects].filter(Boolean).join(' ');
+
     return {
-      chung: formatString(grouped.chung),
-      dacThu: formatString(grouped.dacThu),
-      phamChat: formatString(grouped.phamChat)
+      chung: summarizeGroup('chung'),
+      dacThu: dacThuMerged,
+      phamChat: summarizeGroup('phamChat')
     };
   };
 
@@ -892,7 +1018,12 @@ export default function CompetencyApp() {
 
   const regenerateGroupedForEditingStudent = () => {
     if (!editingStudent) return;
-    const newGrouped = generateGroupedComments(editingStudent.individualComments, editingStudent.subjectComments);
+    const newGrouped = generateGroupedComments(
+      editingStudent.individualComments,
+      editingStudent.subjectComments,
+      editingStudent.originalGrades,
+      Math.floor(Math.random() * 10)
+    );
     setEditingStudent((prev: any) => ({
       ...prev,
       comments: newGrouped
